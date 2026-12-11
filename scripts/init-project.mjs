@@ -58,7 +58,7 @@ if (testerPaths.length > 0) {
   // OpenCode enforces the scope through the agent's own permission rules, so
   // the project gets its own copy of the tester with narrowed edit rules.
   const tester = loadAgents(path.join(REPO_ROOT, 'agents')).find((a) => a.meta.name === 'tester');
-  files.set(path.join('.opencode', 'agents', 'tester.md'), render('opencode', tester, { editGlobs: testerPaths }));
+  files.set(path.join('.opencode', 'agents', 'tester.md'), render('opencode', tester, { editGlobs: testerPaths, generatedFrom: '.agents/guardrails.json' }));
 }
 
 for (const [rel, content] of [...files].sort(([a], [b]) => a.localeCompare(b))) {
