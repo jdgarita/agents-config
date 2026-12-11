@@ -1,0 +1,5 @@
+# Project-level Codex configuration. Codex only applies it in a trusted project.
+
+[agents]
+# How many subagents one session may run at the same time.
+max_concurrent_threads_per_session = 4

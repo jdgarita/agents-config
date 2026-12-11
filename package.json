@@ -1,0 +1,17 @@
+{
+  "name": "agents-config",
+  "version": "0.1.0",
+  "private": true,
+  "description": "One agent team definition for Claude Code, Codex and OpenCode.",
+  "license": "MIT",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "check": "node scripts/build.mjs --check",
+    "test": "node --test",
+    "setup": "node scripts/install.mjs",
+    "init-project": "node scripts/init-project.mjs"
+  }
+}

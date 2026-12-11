@@ -1,0 +1,138 @@
+# agents-config
+
+One definition of a small agent team, usable from **Claude Code**, **Codex** and **OpenCode**.
+
+The repo is framework-neutral on purpose. It knows nothing about any language or build tool. What is specific to a machine goes in a local overlay that git ignores, and what is specific to a project goes in that project.
+
+## The team
+
+| Agent | Does | Access |
+|---|---|---|
+| `orchestrator` | Plans, delegates, verifies. Run it as the main agent of a session. | Reads and delegates. No edits, no shell. |
+| `implementer` | Makes one concrete change in the area it is given. | Reads, edits, runs commands. |
+| `tester` | Writes and runs tests. Reports bugs instead of fixing them. | Like implementer, limited to the project's test paths. |
+| `reviewer` | Independent review: verdict plus findings by severity. | Read-only. |
+
+Usual flow: implementer → tester → reviewer, at most two fix rounds, then the orchestrator asks you.
+
+Starting the orchestrator:
+- Claude Code: `claude --agent orchestrator`
+- OpenCode: it is a primary agent; switch to it in the session.
+- Codex: ask the session to use the `orchestrator` agent.
+
+## How it is organised
+
+```
+AGENTS.md            base instructions for every tool
+agents/*.md          the team, written once (source of truth)
+dist/                generated per-tool files (committed, do not edit)
+hooks/               write-scope guard for Claude Code
+scripts/             build, install, init-project
+templates/project/   what init-project copies into a project
+local/               machine overlay, ignored by git
+```
+
+Each file in `agents/` has a short header and one prompt shared by all tools:
+
+```yaml
+---
+name: tester
+description: When to use it, and when not to.
+role: subagent          # or primary
+access: write-scoped    # delegate-only | read-only | write | write-scoped
+claude: { model: haiku, color: yellow }
+codex: { effort: low }
+opencode: { color: "#ca8a04", steps: 30 }
+---
+Prompt text...
+```
+
+The header supports only `key: value`, inline lists and inline maps, and no trailing comments. `node scripts/build.mjs` turns it into the three native formats.
+
+## What each tool enforces
+
+The same `access` level is enforced differently, because the tools differ.
+
+| | Claude Code | OpenCode | Codex |
+|---|---|---|---|
+| Orchestrator cannot edit | Tool list | Permission rules | Prompt only |
+| Orchestrator may call only its team | `Agent(...)`, when run with `--agent` | `subagent` rules | Prompt only |
+| Reviewer is read-only | Tool list | Permission rules | Prompt only |
+| Tester stays in test paths | Hook on Edit/Write | `edit` rules | Prompt only |
+| Subagents cannot commit or push | Prompt only | `shell` deny rules | Prompt only |
+
+Known limits:
+- **Codex** has no per-agent sandbox, tool list or spawn restriction. Agents inherit the session's permissions, so every rule above is an instruction, not a barrier. Use the session's own sandbox and approval settings as the real guardrail.
+- **Claude Code**: the tester's hook covers the Edit and Write tools. It does not stop a file written through a shell command.
+- **OpenCode** output follows the V2 documentation but has not been run by the author yet. The agents set no `model`, so they use the session's model.
+- Codex agents also set no `model` (only reasoning effort). Add `model` to the `codex:` line of an agent to pin one.
+
+## Install on a machine
+
+Requires Node 20 or newer. There are no dependencies to install.
+
+```sh
+git clone https://github.com/jdgarita/agents-config.git && cd agents-config
+node scripts/install.mjs --dry-run   # see what would change
+node scripts/install.mjs
+```
+
+The installer:
+- writes the agents to `~/.claude/agents`, `~/.codex/agents` and `~/.config/opencode/agents`;
+- writes the instructions (base `AGENTS.md` plus your local overlay) to `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md` and `~/.config/opencode/AGENTS.md`;
+- installs the hook to `~/.claude/hooks/agents-config/`;
+- skips a tool whose CLI is not on `PATH`, unless you name it with `--tools`.
+
+It copies files (symlinked agent files are unreliable in all three tools). Before replacing a file it did not create, it saves the original under `~/.agents-config/backups/`. `~/.agents-config/manifest.json` records what it owns, so it never touches your other agents or settings.
+
+| Command | Effect |
+|---|---|
+| `git pull && node scripts/install.mjs` | Update. |
+| `node scripts/install.mjs --tools claude,codex` | Only these tools. |
+| `node scripts/install.mjs --merge-settings` | Also add the base deny rules to `~/.claude/settings.json` (see Guardrails). |
+| `node scripts/install.mjs --uninstall` | Remove what was installed and restore the originals. |
+
+The installed files are generated. Edit the repo or the overlay and re-run the installer; a hand edit to an installed file is saved to the backup folder and then overwritten.
+
+## Machine overlay
+
+`local/` holds what belongs to one machine: a framework playbook, company conventions, extra agents. Git ignores it. See [local/README.md](local/README.md).
+
+- `local/AGENTS.local.md` is appended to the base instructions.
+- `local/agents/*.md` are extra agents in the neutral format. One with the same name as a base agent replaces it on that machine.
+- `local/raw/<tool>/agents/*` are copied as they are, for agents you already have in one tool's format.
+
+To version an overlay, keep it in a private repo and pass `--local /path/to/overlay`.
+
+## Project overlay
+
+```sh
+node scripts/init-project.mjs ~/code/my-app --tester-paths "tests/**,**/src/test/**"
+```
+
+This creates, without overwriting anything:
+
+| File | Purpose |
+|---|---|
+| `AGENTS.md` | Stack, commands, test locations, rules, review priorities. The agents depend on this. |
+| `CLAUDE.md` | Contains `@AGENTS.md`, so Claude Code reads the same file. |
+| `.agents/guardrails.json` | Paths each agent may write to (used by the Claude Code hook). |
+| `.claude/settings.json`, `opencode.json`, `.codex/config.toml` | Starting points for project permissions and settings. |
+| `.opencode/agents/tester.md` | Only with `--tester-paths`: the tester with its edits limited to those paths. |
+
+A project can also override an agent by adding a file with the same name to its own `.claude/agents`. For `.codex/agents` and `.opencode/agents` the documentation does not say which copy wins, so check it in your setup.
+
+## Guardrails
+
+- **Write scopes.** `.agents/guardrails.json` maps an agent to the globs it may write to: `{ "writeScopes": { "tester": ["tests/**"] } }`. No entry means no limit, an empty list means nothing, and a file that cannot be parsed blocks all writes. `*` stays inside one path segment and `**` crosses segments.
+- **Base deny rules.** `--merge-settings` adds these to `~/.claude/settings.json`: force push, `git reset --hard`, `rm -rf`, and reading `.env` files. Settings for Codex and OpenCode are never modified; add the equivalent rules by hand (the project templates show the OpenCode form).
+- **Git.** The instructions tell every agent not to commit, push, merge, tag or open a pull request unless asked.
+
+## Changing the team
+
+1. Edit or add a file in `agents/`.
+2. `node scripts/build.mjs`
+3. `node --test`
+4. `node scripts/install.mjs`
+
+CI fails when `dist/` does not match `agents/`.

@@ -1,0 +1,103 @@
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import { test } from 'node:test';
+import { staleFiles } from '../scripts/build.mjs';
+import { REPO_ROOT, loadAgents } from '../scripts/lib/agents.mjs';
+import { parseAgentFile } from '../scripts/lib/frontmatter.mjs';
+import { render, validateAgent } from '../scripts/lib/render.mjs';
+
+const agents = Object.fromEntries(loadAgents(path.join(REPO_ROOT, 'agents')).map((a) => [a.meta.name, a]));
+
+test('frontmatter parses scalars, lists and inline maps', () => {
+  const { meta, body } = parseAgentFile(
+    '---\n# comment\nname: x\ndescription: Use it when: always\ndelegates: [a, "b c"]\nopencode: { color: "#ff0000", steps: 30 }\n---\n\nBody text\n',
+  );
+  assert.equal(meta.description, 'Use it when: always');
+  assert.deepEqual(meta.delegates, ['a', 'b c']);
+  assert.deepEqual(meta.opencode, { color: '#ff0000', steps: 30 });
+  assert.equal(body, 'Body text\n');
+});
+
+test('frontmatter rejects files without a header', () => {
+  assert.throws(() => parseAgentFile('no header'), /missing frontmatter/);
+});
+
+test('validation rejects unknown access levels and delegate-only without delegates', () => {
+  const base = { name: 'x', description: 'd', role: 'subagent' };
+  assert.throws(() => validateAgent({ meta: { ...base, access: 'admin' } }), /access must be/);
+  assert.throws(() => validateAgent({ meta: { ...base, access: 'delegate-only' } }), /delegates/);
+});
+
+test('the team is the four expected agents', () => {
+  assert.deepEqual(Object.keys(agents).sort(), ['implementer', 'orchestrator', 'reviewer', 'tester']);
+});
+
+test('claude: orchestrator can only delegate and read', () => {
+  const out = render('claude', agents.orchestrator);
+  assert.match(out, /^tools: Agent\(Explore, implementer, tester, reviewer\), Read, Grep, Glob$/m);
+  assert.match(out, /^model: opus$/m);
+});
+
+test('claude: reviewer has no write or shell tools', () => {
+  const out = render('claude', agents.reviewer);
+  assert.match(out, /^tools: Read, Grep, Glob$/m);
+  assert.match(out, /^effort: high$/m);
+});
+
+test('claude: only the tester gets the write-scope hook', () => {
+  assert.match(render('claude', agents.tester), /restrict-writes\.mjs\\" tester"$/m);
+  assert.doesNotMatch(render('claude', agents.implementer), /hooks:/);
+});
+
+test('codex: valid shape, effort set, no model key', () => {
+  const out = render('codex', agents.tester);
+  assert.match(out, /^name = "tester"$/m);
+  assert.match(out, /^model_reasoning_effort = "low"$/m);
+  assert.doesNotMatch(out, /^model = /m);
+  assert.match(out, /developer_instructions = """\n[\s\S]+\n"""\n$/);
+});
+
+test('codex: backslashes and triple quotes in the body are escaped', () => {
+  const agent = { meta: { name: 'x', description: 'd', role: 'subagent', access: 'write' }, body: 'a \\ b """ c\n' };
+  assert.match(render('codex', agent), /a \\\\ b ""\\" c/);
+});
+
+test('opencode: starts from deny-all and ends by denying .env reads', () => {
+  for (const agent of Object.values(agents)) {
+    const rules = render('opencode', agent).split('\n').filter((l) => l.startsWith('  - {'));
+    assert.equal(rules[0], '  - { action: "*", resource: "*", effect: "deny" }', agent.meta.name);
+    assert.equal(rules.at(-1), '  - { action: "read", resource: "*.env.*", effect: "deny" }', agent.meta.name);
+  }
+});
+
+test('opencode: orchestrator may call only its delegates and cannot edit', () => {
+  const out = render('opencode', agents.orchestrator);
+  assert.match(out, /^mode: primary$/m);
+  assert.match(out, /action: "subagent", resource: "explore", effect: "allow"/);
+  assert.doesNotMatch(out, /action: "(edit|shell)"/);
+});
+
+test('opencode: reviewer cannot edit; writers cannot commit or push', () => {
+  assert.doesNotMatch(render('opencode', agents.reviewer), /action: "edit"/);
+  const out = render('opencode', agents.implementer);
+  assert.match(out, /action: "edit", resource: "\*", effect: "allow"/);
+  assert.match(out, /action: "shell", resource: "git commit \*", effect: "deny"/);
+  assert.doesNotMatch(out, /^model:/m);
+});
+
+test('opencode: editGlobs narrow the tester and collapse ** for OpenCode', () => {
+  const out = render('opencode', agents.tester, { editGlobs: ['tests/**', '**/src/test/**'] });
+  assert.match(out, /action: "edit", resource: "tests\/\*", effect: "allow"/);
+  assert.match(out, /action: "edit", resource: "\*src\/test\/\*", effect: "allow"/);
+  assert.doesNotMatch(out, /action: "edit", resource: "\*", effect: "allow"/);
+});
+
+test('no agent prompt mentions a specific stack', () => {
+  for (const agent of Object.values(agents)) {
+    assert.doesNotMatch(agent.body, /python|unittest|gradle|kotlin|npm|split-bill/i, agent.meta.name);
+  }
+});
+
+test('dist/ matches the sources', () => {
+  assert.deepEqual(staleFiles(), []);
+});

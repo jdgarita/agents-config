@@ -1,0 +1,4 @@
+{
+  "_help": "writeScopes maps an agent name to the globs it may write to, relative to the project root. No entry means unrestricted; an empty list means nothing. Example: { \"tester\": [\"tests/**\", \"**/src/test/**\"] }",
+  "writeScopes": {}
+}

@@ -1,0 +1,10 @@
+# Machine-local overlay: never public.
+/local/*
+!/local/README.md
+
+# Per-user tool state.
+.claude/settings.local.json
+.claude/worktrees/
+
+.DS_Store
+node_modules/
