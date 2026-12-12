@@ -13,7 +13,11 @@ export const TOOLS = ['claude', 'codex', 'opencode'];
 // read-shell     reads and runs commands; no edits (planners, validators, diff-based reviewers)
 // write          reads, edits, runs commands
 // write-scoped   like write, with edits limited to the paths the project allows
-export const ACCESS_LEVELS = ['delegate-only', 'read-only', 'read-shell', 'write', 'write-scoped'];
+// edit-scoped    like write-scoped, without a shell, so commands cannot bypass the limit
+export const ACCESS_LEVELS = ['delegate-only', 'read-only', 'read-shell', 'write', 'write-scoped', 'edit-scoped'];
+
+// Levels whose edits are limited to the project's write scopes.
+const SCOPED_LEVELS = ['write-scoped', 'edit-scoped'];
 
 // Marks files written into a project by scripts/sync-project.mjs, so that it
 // only ever overwrites or removes its own output.
@@ -66,6 +70,7 @@ function renderClaude({ meta, body }, { generatedFrom } = {}) {
     'read-shell': ['Read', 'Grep', 'Glob', 'Bash'],
     write: ['Read', 'Grep', 'Glob', 'Edit', 'Write', 'Bash'],
     'write-scoped': ['Read', 'Grep', 'Glob', 'Edit', 'Write', 'Bash'],
+    'edit-scoped': ['Read', 'Grep', 'Glob', 'Edit', 'Write'],
   }[meta.access];
 
   const lines = ['---'];
@@ -74,7 +79,7 @@ function renderClaude({ meta, body }, { generatedFrom } = {}) {
   if (cfg.model) lines.push(`model: ${cfg.model}`);
   if (cfg.effort) lines.push(`effort: ${cfg.effort}`);
   if (cfg.color) lines.push(`color: ${cfg.color}`);
-  if (meta.access === 'write-scoped') {
+  if (SCOPED_LEVELS.includes(meta.access)) {
     // Blocks Edit/Write outside the globs the project lists for this agent in
     // .agents/guardrails.json. With no project config the hook allows everything.
     lines.push(
@@ -107,7 +112,7 @@ function renderCodex({ meta, body }, { generatedFrom } = {}) {
 
 const rule = (action, resource, effect) => ({ action, resource, effect });
 
-// options.editGlobs narrows a write-scoped agent's edits (used for project overlays).
+// options.editGlobs narrows a write-scoped or edit-scoped agent's edits (used for project overlays).
 function renderOpencode({ meta, body }, { editGlobs, generatedFrom } = {}) {
   const cfg = meta.opencode ?? {};
   const rules = [rule('*', '*', 'deny'), rule('read', '*', 'allow'), rule('glob', '*', 'allow'), rule('grep', '*', 'allow')];
@@ -123,13 +128,16 @@ function renderOpencode({ meta, body }, { editGlobs, generatedFrom } = {}) {
       rules.push(rule('shell', cmd, 'allow'));
     }
   } else {
-    const scoped = meta.access === 'write-scoped' && editGlobs?.length > 0;
+    const scoped = SCOPED_LEVELS.includes(meta.access) && editGlobs?.length > 0;
     // OpenCode's "*" already crosses "/", so "**/" and "**" collapse to "*".
     const globs = scoped ? editGlobs.map((g) => g.replace(/\*\*\//g, '*').replace(/\*+/g, '*')) : ['*'];
     for (const glob of globs) rules.push(rule('edit', glob, 'allow'));
-    rules.push(rule('shell', '*', 'allow'));
-    // Subagents never commit or push; that decision belongs to the human.
-    for (const cmd of ['git commit *', 'git push', 'git push *']) rules.push(rule('shell', cmd, 'deny'));
+    // edit-scoped gets no shell rule: the deny-all rule at the top covers it.
+    if (meta.access !== 'edit-scoped') {
+      rules.push(rule('shell', '*', 'allow'));
+      // Subagents never commit or push; that decision belongs to the human.
+      for (const cmd of ['git commit *', 'git push', 'git push *']) rules.push(rule('shell', cmd, 'deny'));
+    }
   }
   rules.push(rule('read', '*.env', 'deny'), rule('read', '*.env.*', 'deny'));
 

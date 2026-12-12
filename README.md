@@ -39,7 +39,7 @@ Each file in `agents/` has a short header and one prompt shared by all tools:
 name: tester
 description: When to use it, and when not to.
 role: subagent          # or primary
-access: write-scoped    # delegate-only | read-only | read-shell | write | write-scoped
+access: write-scoped    # delegate-only | read-only | read-shell | write | write-scoped | edit-scoped
 claude: { model: haiku, color: yellow }
 codex: { effort: low }
 opencode: { color: "#ca8a04", steps: 30 }
@@ -63,7 +63,7 @@ The same `access` level is enforced differently, because the tools differ.
 
 Known limits:
 - **Codex** has no per-agent sandbox, tool list or spawn restriction. Agents inherit the session's permissions, so every rule above is an instruction, not a barrier. Use the session's own sandbox and approval settings as the real guardrail.
-- **Claude Code**: the tester's hook covers the Edit and Write tools. It does not stop a file written through a shell command.
+- **Claude Code**: the tester's hook covers the Edit and Write tools. It does not stop a file written through a shell command. `edit-scoped` closes that route (see Guardrails).
 - **OpenCode** output follows the V2 documentation but has not been run by the author yet. The agents set no `model`, so they use the session's model.
 - Codex agents also set no `model` (only reasoning effort). Add `model` to the `codex:` line of an agent to pin one.
 
@@ -161,10 +161,11 @@ Access levels:
 | `read-shell` | Read and run commands, no edits. For planners, validators and reviewers that use `git diff`. |
 | `write` | Read, edit, run commands. |
 | `write-scoped` | Like `write`, with edits limited to the agent's paths in `.agents/guardrails.json`. |
+| `edit-scoped` | Like `write-scoped`, without a shell. |
 
 ## Guardrails
 
-- **Write scopes.** `.agents/guardrails.json` maps an agent to the globs it may write to: `{ "writeScopes": { "tester": ["tests/**"] } }`. No entry means no limit, an empty list means nothing, and a file that cannot be parsed blocks all writes. `*` stays inside one path segment and `**` crosses segments.
+- **Write scopes.** `.agents/guardrails.json` maps an agent to the globs it may write to: `{ "writeScopes": { "tester": ["tests/**"] } }`. For the Claude Code hook, no entry means no limit, an empty list means nothing may be written, and a file that cannot be parsed blocks all writes. In OpenCode, a missing or empty list leaves edits unrestricted. `*` stays inside one path segment and `**` crosses segments. In Claude Code the hook checks only Edit and Write, so a `write-scoped` agent can still write through the shell; use `edit-scoped` when the limit must hold, and let another agent run the commands. `edit-scoped` only closes the shell route: in Claude Code the limit still needs the installed hook and a `writeScopes` entry for the agent, and in Codex it remains prompt only.
 - **Base deny rules.** `--merge-settings` adds these to `~/.claude/settings.json`: force push, `git reset --hard`, `rm -rf`, and reading `.env` files. Settings for Codex and OpenCode are never modified; add the equivalent rules by hand (the project templates show the OpenCode form).
 - **Git.** The instructions tell every agent not to commit, push, merge, tag or open a pull request unless asked.
 

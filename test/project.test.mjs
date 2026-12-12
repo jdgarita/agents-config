@@ -100,3 +100,10 @@ test('sync-project: opencode write-scoped agents take their edit scope from guar
   const tester = fs.readFileSync(path.join(root, '.opencode', 'agents', 'tester.md'), 'utf8');
   assert.match(tester, /action: "edit", resource: "\*src\/\*Test\/\*", effect: "allow"/);
 });
+
+test('extends: a project tester can switch to edit-scoped', () => {
+  const root = project({ 'tester.md': '---\nextends: tester\naccess: edit-scoped\n---\n\nProject test rules.\n' });
+  const [tester] = loadProjectAgents(path.join(root, '.agents', 'agents'), base);
+  assert.equal(tester.meta.access, 'edit-scoped');
+  assert.match(render('claude', tester), /^tools: Read, Grep, Glob, Edit, Write$/m);
+});

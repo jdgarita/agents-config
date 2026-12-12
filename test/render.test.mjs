@@ -92,6 +92,22 @@ test('opencode: editGlobs narrow the tester and collapse ** for OpenCode', () =>
   assert.doesNotMatch(out, /action: "edit", resource: "\*", effect: "allow"/);
 });
 
+test('edit-scoped: claude gets the write-scope hook but no shell', () => {
+  const agent = { meta: { ...agents.tester.meta, access: 'edit-scoped' }, body: agents.tester.body };
+  const out = render('claude', agent);
+  assert.match(out, /^tools: Read, Grep, Glob, Edit, Write$/m);
+  assert.match(out, /matcher: "Edit\|Write"/);
+  assert.match(out, /restrict-writes\.mjs\\" tester"$/m);
+});
+
+test('edit-scoped: opencode limits edits to the globs and allows no shell', () => {
+  const agent = { meta: { ...agents.tester.meta, access: 'edit-scoped' }, body: agents.tester.body };
+  const out = render('opencode', agent, { editGlobs: ['tests/**'] });
+  assert.match(out, /action: "edit", resource: "tests\/\*", effect: "allow"/);
+  assert.doesNotMatch(out, /action: "edit", resource: "\*", effect: "allow"/);
+  assert.doesNotMatch(out, /action: "shell"/);
+});
+
 test('no agent prompt mentions a specific stack', () => {
   for (const agent of Object.values(agents)) {
     assert.doesNotMatch(agent.body, /python|unittest|gradle|kotlin|npm|split-bill/i, agent.meta.name);
