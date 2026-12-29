@@ -9,11 +9,15 @@ The repo is framework-neutral on purpose. It knows nothing about any language or
 | Agent | Does | Access |
 |---|---|---|
 | `orchestrator` | Plans, delegates, verifies. Run it as the main agent of a session. | Reads and delegates. No edits, no shell. |
+| `planner` | Turns a task into a written plan grounded in the code. | Reads and runs commands. No edits. |
 | `implementer` | Makes one concrete change in the area it is given. | Reads, edits, runs commands. |
-| `tester` | Writes and runs tests. Reports bugs instead of fixing them. | Like implementer, limited to the project's test paths. |
-| `reviewer` | Independent review: verdict plus findings by severity. | Read-only. |
+| `tester` | Writes tests. Reports bugs instead of fixing them. | Reads and edits, limited to the project's test paths. No shell. |
+| `validator` | Runs the build, test and style checks and reports the result. | Reads and runs commands. No edits. |
+| `reviewer` | Independent review: verdict plus findings by severity. | Reads and runs commands. No edits. |
 
-Usual flow: implementer → tester → reviewer, at most two fix rounds, then the orchestrator asks you.
+Usual flow: planner (larger changes, with your approval) → implementer → tester → validator → reviewer, at most two fix rounds, then the orchestrator asks you.
+
+The process lives here, in the shared agents: how to plan, delegate, test, validate, review and report. A project adds only what is its own: paths, commands, priorities and rules that its documents do not already state.
 
 Starting the orchestrator:
 - Claude Code: `claude --agent orchestrator`
@@ -39,7 +43,7 @@ Each file in `agents/` has a short header and one prompt shared by all tools:
 name: tester
 description: When to use it, and when not to.
 role: subagent          # or primary
-access: write-scoped    # delegate-only | read-only | read-shell | write | write-scoped | edit-scoped
+access: edit-scoped     # delegate-only | read-only | read-shell | write | write-scoped | edit-scoped
 claude: { model: haiku, color: yellow }
 codex: { effort: low }
 opencode: { color: "#ca8a04", steps: 30 }
@@ -57,13 +61,14 @@ The same `access` level is enforced differently, because the tools differ.
 |---|---|---|---|
 | Orchestrator cannot edit | Tool list | Permission rules | Prompt only |
 | Orchestrator may call only its team | `Agent(...)`, when run with `--agent` | `subagent` rules | Prompt only |
-| Reviewer is read-only | Tool list | Permission rules | Prompt only |
+| Planner, validator and reviewer cannot use the edit tools | Tool list | Permission rules | Prompt only |
+| Planner, validator and reviewer do not change files through the shell | Prompt only | Prompt only | Prompt only |
 | Tester stays in test paths | Hook on Edit/Write | `edit` rules | Prompt only |
 | Subagents cannot commit or push | Prompt only | `shell` deny rules | Prompt only |
 
 Known limits:
 - **Codex** has no per-agent sandbox, tool list or spawn restriction. Agents inherit the session's permissions, so every rule above is an instruction, not a barrier. Use the session's own sandbox and approval settings as the real guardrail.
-- **Claude Code**: the tester's hook covers the Edit and Write tools. It does not stop a file written through a shell command. `edit-scoped` closes that route (see Guardrails).
+- **Claude Code**: the tester's hook covers the Edit and Write tools. The tester has no shell (`edit-scoped`), so it cannot write a file through a command. A project that sets it back to `write-scoped` opens that route again (see Guardrails).
 - **OpenCode** output follows the V2 documentation but has not been run by the author yet. The agents set no `model`, so they use the session's model.
 - Codex agents also set no `model` (only reasoning effort). Add `model` to the `codex:` line of an agent to pin one.
 
@@ -127,8 +132,8 @@ The global agents know nothing about a stack. A project adapts them by adding it
 ```yaml
 ---
 extends: reviewer         # take the shared reviewer...
-access: read-shell        # ...change what it may do...
-claude: { model: opus }   # ...and which model it uses
+access: read-only         # ...change what it may do...
+claude: { model: sonnet } # ...and which model it uses
 ---
 
 ## In this project
@@ -137,7 +142,7 @@ claude: { model: opus }   # ...and which model it uses
 ```
 
 - With `extends`, the file inherits the shared agent. Its header keys replace the shared ones, and its text is added after the shared prompt. Improvements to the shared agent reach the project on the next sync.
-- Without `extends`, the file is a complete agent (for example a planner that only this project has). It needs `description`, `role` and `access`.
+- Without `extends`, the file is a complete agent (for example a release helper that only this project has). It needs `description`, `role` and `access`.
 - The agent's name is the file name.
 - `.agents/config.json` chooses the tools: `{ "tools": ["claude"] }`. Without it, all three are generated.
 

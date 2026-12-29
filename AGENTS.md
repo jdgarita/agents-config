@@ -35,10 +35,12 @@ These instructions define the default behavior for AI coding agents on this mach
 - If an error occurs, report the exact failure and the next best action.
 
 ## Agent team
-Four agents are available for work that benefits from delegation:
+Six agents are available for work that benefits from delegation:
 - orchestrator: plans, delegates and verifies. Does not write code. Run it as the main agent of a session.
+- planner: read-only. Turns a task into a written plan. For changes that touch more than one module, a public contract or stored data.
 - implementer: makes a concrete code change in the area it is given.
-- tester: writes and runs tests. Only touches test files.
+- tester: writes tests. Only touches test files and does not run them.
+- validator: runs the build, test and style checks and reports the result. Fixes nothing.
 - reviewer: read-only review of a change, with a verdict and findings by severity.
 
 Delegate only when it pays off. If the answer is in one or two files, read them directly. A subagent sees only its brief, so a brief states the goal, the essential context, the files it may touch, the commands to run, and what to return.

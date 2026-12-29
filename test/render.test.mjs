@@ -28,20 +28,25 @@ test('validation rejects unknown access levels and delegate-only without delegat
   assert.throws(() => validateAgent({ meta: { ...base, access: 'delegate-only' } }), /delegates/);
 });
 
-test('the team is the four expected agents', () => {
-  assert.deepEqual(Object.keys(agents).sort(), ['implementer', 'orchestrator', 'reviewer', 'tester']);
+test('the team is the six expected agents', () => {
+  assert.deepEqual(Object.keys(agents).sort(), ['implementer', 'orchestrator', 'planner', 'reviewer', 'tester', 'validator']);
 });
 
 test('claude: orchestrator can only delegate and read', () => {
   const out = render('claude', agents.orchestrator);
-  assert.match(out, /^tools: Agent\(Explore, implementer, tester, reviewer\), Read, Grep, Glob$/m);
+  assert.match(out, /^tools: Agent\(Explore, planner, implementer, tester, validator, reviewer\), Read, Grep, Glob$/m);
   assert.match(out, /^model: opus$/m);
 });
 
-test('claude: reviewer has no write or shell tools', () => {
-  const out = render('claude', agents.reviewer);
-  assert.match(out, /^tools: Read, Grep, Glob$/m);
-  assert.match(out, /^effort: high$/m);
+test('claude: planner, validator and reviewer have a shell but no write tools', () => {
+  for (const name of ['planner', 'validator', 'reviewer']) {
+    assert.match(render('claude', agents[name]), /^tools: Read, Grep, Glob, Bash$/m, name);
+  }
+  assert.match(render('claude', agents.reviewer), /^effort: high$/m);
+});
+
+test('claude: tester has no shell', () => {
+  assert.match(render('claude', agents.tester), /^tools: Read, Grep, Glob, Edit, Write$/m);
 });
 
 test('claude: only the tester gets the write-scope hook', () => {
@@ -78,7 +83,9 @@ test('opencode: orchestrator may call only its delegates and cannot edit', () =>
 });
 
 test('opencode: reviewer cannot edit; writers cannot commit or push', () => {
-  assert.doesNotMatch(render('opencode', agents.reviewer), /action: "edit"/);
+  for (const name of ['planner', 'validator', 'reviewer']) {
+    assert.doesNotMatch(render('opencode', agents[name]), /action: "edit"/, name);
+  }
   const out = render('opencode', agents.implementer);
   assert.match(out, /action: "edit", resource: "\*", effect: "allow"/);
   assert.match(out, /action: "shell", resource: "git commit \*", effect: "deny"/);
