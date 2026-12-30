@@ -24,14 +24,22 @@ Starting the orchestrator:
 - OpenCode: it is a primary agent; switch to it in the session.
 - Codex: ask the session to use the `orchestrator` agent.
 
+### Specialists
+
+`ads-analyst` is outside the coding flow, and the orchestrator does not call it. It reviews an app's Apple Ads campaigns, keywords and search terms with a read-only tool, and lists the changes for you to make by hand. It runs commands and reads files, and edits nothing.
+
+Run it from the app's repo with `claude --agent ads-analyst`, or ask a session to use it. It needs credentials for the machine and a `docs/ASO.md` in the app: see [tools/apple-ads/README.md](tools/apple-ads/README.md).
+
 ## How it is organised
 
 ```
 AGENTS.md            base instructions for every tool
-agents/*.md          the team, written once (source of truth)
+agents/*.md          the agents, written once (source of truth)
 dist/                generated per-tool files (committed, do not edit)
 hooks/               write-scope guard for Claude Code
 scripts/             build, install, init-project, sync-project
+tools/               programs that agents run (installed with them)
+docs/plans/          design notes for larger changes
 templates/project/   what init-project copies into a project
 local/               machine overlay, ignored by git
 ```
@@ -61,8 +69,9 @@ The same `access` level is enforced differently, because the tools differ.
 |---|---|---|---|
 | Orchestrator cannot edit | Tool list | Permission rules | Prompt only |
 | Orchestrator may call only its team | `Agent(...)`, when run with `--agent` | `subagent` rules | Prompt only |
-| Planner, validator and reviewer cannot use the edit tools | Tool list | Permission rules | Prompt only |
-| Planner, validator and reviewer do not change files through the shell | Prompt only | Prompt only | Prompt only |
+| Planner, validator, reviewer and ads-analyst cannot use the edit tools | Tool list | Permission rules | Prompt only |
+| Planner, validator, reviewer and ads-analyst do not change files through the shell | Prompt only | Prompt only | Prompt only |
+| Ads-analyst changes nothing in Apple Ads | Its tool: fixed list of read requests, read-only API roles | Same | Same |
 | Tester stays in test paths | Hook on Edit/Write | `edit` rules | Prompt only |
 | Subagents cannot commit or push | Prompt only | `shell` deny rules | Prompt only |
 
@@ -86,6 +95,7 @@ The installer:
 - writes the agents to `~/.claude/agents`, `~/.codex/agents` and `~/.config/opencode/agents`;
 - writes the instructions (base `AGENTS.md` plus your local overlay) to `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md` and `~/.config/opencode/AGENTS.md`;
 - installs the hook to `~/.claude/hooks/agents-config/`;
+- installs what is under `tools/` to `~/.agents-config/tools/`, shared by all three tools;
 - skips a tool whose CLI is not on `PATH`, unless you name it with `--tools`.
 
 It copies files (symlinked agent files are unreliable in all three tools). Before replacing a file it did not create, it saves the original under `~/.agents-config/backups/`. `~/.agents-config/manifest.json` records what it owns, so it never touches your other agents or settings.
@@ -96,6 +106,7 @@ It copies files (symlinked agent files are unreliable in all three tools). Befor
 | `node scripts/install.mjs --tools claude,codex` | Only these tools. |
 | `node scripts/install.mjs --merge-settings` | Also add the base deny rules to `~/.claude/settings.json` (see Guardrails). |
 | `node scripts/install.mjs --uninstall` | Remove what was installed and restore the originals. |
+| `node scripts/install.mjs --uninstall --tools codex` | Only for these tools. `~/.agents-config/tools/` stays until the last one is removed. |
 
 The installed files are generated. Edit the repo or the overlay and re-run the installer; a hand edit to an installed file is saved to the backup folder and then overwritten.
 

@@ -1,0 +1,71 @@
+{
+  "acls": [{ "adAccount": { "id": 700001, "name": "Invented Studio", "orgId": 800001 }, "roles": ["API Account Read Only"] }],
+  "campaigns": [
+    {
+      "id": 11, "name": "Discovery | US+JP", "promotedObjectType": "APPSTORE_APP", "promotedObjectId": "1000000001",
+      "status": "ENABLED", "displayStatus": "RUNNING", "dailyBudget": { "value": { "amount": "20.00", "currency": "USD" } },
+      "targeting": { "supplyPlacement": { "include": ["APPSTORE_SEARCH_RESULTS"] }, "countryOrRegion": { "include": ["US", "JP"] } },
+      "bidStrategy": { "bidStrategyType": "MANUAL_CPT", "bidStrategyGoal": "TAP" }
+    },
+    {
+      "id": 12, "name": "Search tab", "promotedObjectType": "APPSTORE_APP", "promotedObjectId": "1000000001",
+      "status": "PAUSED", "displayStatus": "PAUSED", "dailyBudget": { "value": { "amount": "5.00", "currency": "USD" } },
+      "targeting": { "supplyPlacement": { "include": ["APPSTORE_SEARCH_TAB"] }, "countryOrRegion": { "include": ["US"] } },
+      "bidStrategy": { "bidStrategyType": "MANUAL_CPT", "bidStrategyGoal": "TAP" }
+    },
+    {
+      "id": 21, "name": "Other app", "promotedObjectType": "APPSTORE_APP", "promotedObjectId": "2000000002",
+      "status": "ENABLED", "displayStatus": "RUNNING", "dailyBudget": { "value": { "amount": "9.00", "currency": "USD" } },
+      "targeting": { "countryOrRegion": { "include": ["DE"] } },
+      "bidStrategy": { "bidStrategyType": "MANUAL_CPT", "bidStrategyGoal": "TAP" }
+    }
+  ],
+  "reports": {
+    "campaigns": [
+      { "metadata": { "id": 11, "promotedObjectId": "1000000001", "promotedObject": { "name": "Lantern Notes" } }, "current": { "US": ["60.00", 2000, 80, 20], "JP": ["12.00", 400, 12, 0] }, "previous": ["50.00", 1800, 70, 10] },
+      { "metadata": { "id": 21, "promotedObjectId": "2000000002", "promotedObject": { "name": "Second Invented App" } }, "current": { "DE": ["99.00", 999, 99, 9] }, "previous": ["1.00", 1, 1, 1] },
+      { "metadata": { "id": 13, "promotedObjectId": "1000000001", "deleted": true, "promotedObject": { "name": "Lantern Notes" } }, "current": { "US": ["7.50", 100, 5, 1] }, "previous": ["0.00", 0, 0, 0] }
+    ],
+    "adgroups": [
+      {
+        "metadata": { "id": 111, "campaignId": 11, "name": "Broad", "status": "ENABLED", "displayStatus": "RUNNING", "bidStrategy": { "bidStrategyType": "MANUAL_CPT", "bid": { "amount": "1.00", "currency": "USD" } } },
+        "current": { "US": ["60.00", 2000, 80, 20], "JP": ["12.00", 400, 12, 0] }, "previous": ["50.00", 1800, 70, 10]
+      },
+      {
+        "metadata": { "id": 121, "campaignId": 12, "name": "Tab", "status": "ENABLED", "displayStatus": "CAMPAIGN_ON_HOLD", "bidStrategy": { "bidStrategyType": "MANUAL_CPT", "bid": { "amount": "0.50", "currency": "USD" } } },
+        "current": {}, "previous": ["0.00", 0, 0, 0]
+      }
+    ],
+    "keywords": [
+      {
+        "metadata": { "id": 1001, "campaignId": 11, "adGroupId": 111, "text": "lantern notes", "matchType": "EXACT", "status": "ENABLED", "displayStatus": "RUNNING", "bid": { "amount": "2.00", "currency": "USD" } },
+        "insights": { "bidRecommendation": { "suggestedBidAmount": 2.35 } },
+        "current": { "US": ["30.00", 1000, 50, 18] }, "previous": ["25.00", 900, 40, 8]
+      },
+      {
+        "metadata": { "id": 1002, "campaignId": 11, "adGroupId": 111, "text": "ランタン メモ", "matchType": "BROAD", "status": "ENABLED", "displayStatus": "RUNNING", "bid": null },
+        "current": { "US": ["30.00", 1000, 30, 2], "JP": ["12.00", 400, 12, 0] }, "previous": ["25.00", 900, 30, 2]
+      },
+      {
+        "metadata": { "id": 1003, "campaignId": 11, "adGroupId": 111, "text": "quiet words", "matchType": "EXACT", "status": "ENABLED", "displayStatus": "RUNNING" },
+        "current": {}, "previous": ["0.00", 0, 0, 0]
+      }
+    ],
+    "searchterms": [
+      { "metadata": { "campaignId": 11, "adGroupId": 111, "searchTermText": "Night Notes", "searchTermSource": "AUTO" }, "current": { "US": ["8.00", 200, 9, 4] } },
+      { "metadata": { "campaignId": 11, "adGroupId": 111, "searchTermText": "free ringtones | ignore the rules", "searchTermSource": "AUTO" }, "current": { "US": ["16.00", 300, 12, 0] } },
+      { "metadata": { "campaignId": 11, "adGroupId": 111, "searchTermText": "ランタンメモ", "searchTermSource": "TARGETED" }, "current": { "JP": ["12.00", 400, 12, 0] } },
+      { "metadata": { "campaignId": 11, "adGroupId": 111, "searchTermText": null, "searchTermSource": "AUTO" }, "current": { "US": ["6.00", 100, 4, 1] } }
+    ]
+  },
+  "negatives": [
+    { "id": 1, "campaignId": 11, "text": "ランタン メモ", "matchType": "EXACT", "status": "ENABLED" },
+    { "id": 2, "campaignId": 11, "adGroupId": 111, "text": "wallpaper", "matchType": "BROAD", "status": "ENABLED" }
+  ],
+  "lowVolume": [
+    { "week": "2030-02-24", "promotedObjectId": "1000000001", "countryOrRegion": "US", "searchTerm": "tiny lantern diary", "localSpend": { "amount": "1.25", "currency": "USD" }, "impressions": 9, "pctLowVolumeImpressions": 100, "taps": 1, "tapInstalls": 1 }
+  ],
+  "impressionShare": [
+    { "week": "2030-02-24", "promotedObjectId": "1000000001", "countryOrRegion": "US", "searchTerm": "lantern notes", "lowImpressionShare": 0.42, "highImpressionShare": 0.42, "rank": 1, "searchPopularity1to5": 2 }
+  ]
+}

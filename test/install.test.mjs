@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -46,7 +47,7 @@ test('dry run writes nothing', () => {
 test('install writes agents, hook and composed instructions for every tool', () => {
   const { install, read, exists } = fixture();
   install();
-  for (const name of ['orchestrator', 'planner', 'implementer', 'tester', 'validator', 'reviewer']) {
+  for (const name of ['orchestrator', 'planner', 'implementer', 'tester', 'validator', 'reviewer', 'ads-analyst']) {
     assert.ok(exists('.claude', 'agents', `${name}.md`), name);
     assert.ok(exists('.codex', 'agents', `${name}.toml`), name);
     assert.ok(exists('.config', 'opencode', 'agents', `${name}.md`), name);
@@ -74,6 +75,134 @@ test('uninstall restores the originals and removes the rest', () => {
   assert.ok(!exists('.claude', 'agents', 'tester.md'));
   assert.ok(!exists('.codex', 'agents', 'tester.toml'));
   assert.ok(!exists('.claude', 'hooks', 'agents-config'));
+});
+
+// Files of the repo's tools/ folder, relative to it.
+function toolFiles(dir = path.join(REPO_ROOT, 'tools')) {
+  return fs
+    .readdirSync(dir, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) => path.relative(dir, path.join(entry.parentPath ?? entry.path, entry.name)))
+    .filter((file) => !file.split(path.sep).some((part) => part.startsWith('.')));
+}
+
+const SHARED = ['.agents-config', 'tools'];
+const HOOKS = ['.claude', 'hooks', 'agents-config'];
+
+test('install copies every shared tool file, and a second run changes nothing', () => {
+  const { install, read, exists } = fixture();
+  install('--dry-run');
+  assert.ok(!exists(...SHARED));
+  install();
+  const files = toolFiles();
+  assert.ok(files.includes(path.join('apple-ads', 'cli.mjs')));
+  assert.ok(files.includes(path.join('apple-ads', 'lib', 'client.mjs')));
+  for (const file of files) {
+    assert.equal(read(...SHARED, file), fs.readFileSync(path.join(REPO_ROOT, 'tools', file), 'utf8'), file);
+  }
+  const out = install();
+  assert.match(out, /unchanged .*tools\/apple-ads\/cli\.mjs/);
+  assert.doesNotMatch(out, /^ {2}(create|update|replace|remove) /m);
+});
+
+test('the installed tool runs', () => {
+  const { home, install } = fixture();
+  install('--tools', 'codex');
+  const result = spawnSync('node', [path.join(home, ...SHARED, 'apple-ads', 'cli.mjs'), '--help'], { encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /Usage: node cli\.mjs/);
+});
+
+test('re-install prunes shared files the repo no longer has, and their empty folders', () => {
+  const { home, install, exists } = fixture();
+  install();
+  const manifestFile = path.join(home, '.agents-config', 'manifest.json');
+  const manifest = JSON.parse(fs.readFileSync(manifestFile, 'utf8'));
+  const old = path.join(home, ...SHARED, 'old-tool', 'lib', 'old.mjs');
+  fs.mkdirSync(path.dirname(old), { recursive: true });
+  fs.writeFileSync(old, 'old\n');
+  fs.writeFileSync(path.join(home, ...SHARED, 'mine.txt'), 'not managed\n');
+  manifest.files[old] = { sha256: crypto.createHash('sha256').update('old\n').digest('hex'), backup: null };
+  fs.writeFileSync(manifestFile, JSON.stringify(manifest));
+  install('--dry-run');
+  assert.ok(fs.existsSync(old));
+  install('--tools', 'codex');
+  assert.ok(!exists(...SHARED, 'old-tool'));
+  assert.ok(exists(...SHARED, 'mine.txt'));
+  assert.ok(exists(...SHARED, 'apple-ads', 'cli.mjs'));
+});
+
+test('uninstalling one tool keeps the hook and the shared files of the others', () => {
+  const { home, install, exists } = fixture();
+  install();
+  run('install.mjs', ['--uninstall', '--tools', 'codex'], home);
+  assert.ok(!exists('.codex', 'agents', 'tester.toml'));
+  assert.ok(exists('.claude', 'agents', 'tester.md'));
+  assert.ok(exists(...HOOKS, 'restrict-writes.mjs'));
+  assert.ok(exists(...SHARED, 'apple-ads', 'cli.mjs'));
+
+  run('install.mjs', ['--uninstall', '--tools', 'claude'], home);
+  assert.ok(!exists(...HOOKS));
+  assert.ok(exists(...SHARED, 'apple-ads', 'cli.mjs'), 'opencode still uses it');
+
+  run('install.mjs', ['--uninstall', '--tools', 'opencode', '--dry-run'], home);
+  assert.ok(exists(...SHARED, 'apple-ads', 'cli.mjs'), 'a dry run removes nothing');
+
+  run('install.mjs', ['--uninstall', '--tools', 'opencode'], home);
+  assert.ok(!exists(...SHARED), 'removed with the last tool');
+});
+
+// The state left by the version before the shared tools and ads-analyst.
+function previousInstall() {
+  const state = fixture();
+  state.install();
+  const manifestFile = path.join(state.home, '.agents-config', 'manifest.json');
+  const manifest = JSON.parse(fs.readFileSync(manifestFile, 'utf8'));
+  for (const file of Object.keys(manifest.files)) {
+    if (!file.includes(path.join(...SHARED)) && !path.basename(file).startsWith('ads-analyst.')) continue;
+    fs.rmSync(file);
+    delete manifest.files[file];
+  }
+  fs.rmSync(path.join(state.home, ...SHARED), { recursive: true });
+  const tester = path.join(state.home, '.claude', 'agents', 'tester.md');
+  fs.writeFileSync(tester, 'older tester\n');
+  manifest.files[tester].sha256 = crypto.createHash('sha256').update('older tester\n').digest('hex');
+  fs.writeFileSync(manifestFile, JSON.stringify(manifest));
+  return state;
+}
+
+test('upgrading from a manifest without shared tools adds them and keeps the originals', () => {
+  const { home, install, read, exists } = previousInstall();
+  const out = install();
+  assert.match(out, /create .*tools\/apple-ads\/cli\.mjs/);
+  assert.match(out, /create .*ads-analyst\.md/);
+  assert.doesNotMatch(out, /edited by hand|replace /);
+  for (const file of toolFiles()) assert.ok(exists(...SHARED, file), file);
+  assert.notEqual(read('.claude', 'agents', 'tester.md'), 'older tester\n');
+
+  run('install.mjs', ['--uninstall'], home);
+  assert.equal(read('.claude', 'CLAUDE.md'), 'my old instructions\n');
+  assert.equal(read('.claude', 'agents', 'reviewer.md'), 'my old reviewer\n');
+  assert.ok(!exists(...SHARED) && !exists(...HOOKS));
+});
+
+test('uninstalling from a manifest without shared tools works', () => {
+  const { home, read, exists } = previousInstall();
+  run('install.mjs', ['--uninstall'], home);
+  assert.equal(read('.claude', 'CLAUDE.md'), 'my old instructions\n');
+  assert.ok(!exists('.claude', 'agents', 'tester.md') && !exists(...HOOKS));
+});
+
+test('uninstall leaves files it does not own', () => {
+  const { home, install, read, exists } = fixture();
+  install();
+  fs.writeFileSync(path.join(home, ...HOOKS, 'my-hook.mjs'), 'my hook\n');
+  fs.writeFileSync(path.join(home, ...SHARED, 'my-tool.mjs'), 'my tool\n');
+  run('install.mjs', ['--uninstall'], home);
+  assert.equal(read(...HOOKS, 'my-hook.mjs'), 'my hook\n');
+  assert.ok(!exists(...HOOKS, 'restrict-writes.mjs'));
+  assert.equal(read(...SHARED, 'my-tool.mjs'), 'my tool\n');
+  assert.ok(!exists(...SHARED, 'apple-ads'));
 });
 
 test('re-install removes files the overlay no longer provides and keeps hand edits', () => {

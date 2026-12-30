@@ -28,8 +28,15 @@ test('validation rejects unknown access levels and delegate-only without delegat
   assert.throws(() => validateAgent({ meta: { ...base, access: 'delegate-only' } }), /delegates/);
 });
 
-test('the team is the six expected agents', () => {
-  assert.deepEqual(Object.keys(agents).sort(), ['implementer', 'orchestrator', 'planner', 'reviewer', 'tester', 'validator']);
+const TEAM = ['implementer', 'orchestrator', 'planner', 'reviewer', 'tester', 'validator'];
+const SPECIALISTS = ['ads-analyst'];
+
+test('there are six team agents and one specialist', () => {
+  assert.deepEqual(Object.keys(agents).sort(), [...TEAM, ...SPECIALISTS].sort());
+});
+
+test('the orchestrator does not delegate to specialists', () => {
+  for (const name of SPECIALISTS) assert.ok(!agents.orchestrator.meta.delegates.includes(name), name);
 });
 
 test('claude: orchestrator can only delegate and read', () => {
@@ -38,8 +45,8 @@ test('claude: orchestrator can only delegate and read', () => {
   assert.match(out, /^model: opus$/m);
 });
 
-test('claude: planner, validator and reviewer have a shell but no write tools', () => {
-  for (const name of ['planner', 'validator', 'reviewer']) {
+test('claude: planner, validator, reviewer and ads-analyst have a shell but no write tools', () => {
+  for (const name of ['planner', 'validator', 'reviewer', 'ads-analyst']) {
     assert.match(render('claude', agents[name]), /^tools: Read, Grep, Glob, Bash$/m, name);
   }
   assert.match(render('claude', agents.reviewer), /^effort: high$/m);
@@ -83,7 +90,7 @@ test('opencode: orchestrator may call only its delegates and cannot edit', () =>
 });
 
 test('opencode: reviewer cannot edit; writers cannot commit or push', () => {
-  for (const name of ['planner', 'validator', 'reviewer']) {
+  for (const name of ['planner', 'validator', 'reviewer', 'ads-analyst']) {
     assert.doesNotMatch(render('opencode', agents[name]), /action: "edit"/, name);
   }
   const out = render('opencode', agents.implementer);

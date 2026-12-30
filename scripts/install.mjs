@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Installs the agent team and the base instructions into the global config
-// directories of Claude Code, Codex and OpenCode.
+// directories of Claude Code, Codex and OpenCode, and the tools they share into
+// ~/.agents-config/tools.
 //
 //   node scripts/install.mjs [--dry-run] [--tools claude,codex,opencode]
 //                            [--local <dir>] [--merge-settings] [--uninstall]
@@ -58,6 +59,13 @@ const TARGETS = {
   opencode: { bin: 'opencode', dir: path.join(HOME, '.config', 'opencode'), instructions: 'AGENTS.md' },
 };
 
+// Files every tool uses: installed with any of them, removed with the last one.
+const SHARED_DIR = path.join(STATE_DIR, 'tools');
+const HOOK_DIR = path.join(TARGETS.claude.dir, 'hooks', 'agents-config');
+
+// Folders this script creates for itself, removed once they are empty.
+const OWN_DIRS = [HOOK_DIR, SHARED_DIR];
+
 // Base guardrails for Claude Code. Other tools: see README ("Guardrails").
 const CLAUDE_DENY_RULES = [
   'Bash(git push --force*)',
@@ -70,6 +78,7 @@ const CLAUDE_DENY_RULES = [
 
 const sha = (content) => crypto.createHash('sha256').update(content).digest('hex');
 const tilde = (file) => (file.startsWith(HOME + path.sep) ? `~${file.slice(HOME.length)}` : file);
+const isInside = (file, dir) => file.startsWith(dir + path.sep);
 const log = (action, file, note = '') => console.log(`  ${action.padEnd(9)} ${tilde(file)}${note ? `  (${note})` : ''}`);
 
 function onPath(bin) {
@@ -120,6 +129,18 @@ function composeInstructions() {
   return parts.join('\n\n') + '\n';
 }
 
+// Every file under a directory, skipping dot files and dot folders.
+function listFiles(dir) {
+  if (!fs.existsSync(dir)) return [];
+  return fs
+    .readdirSync(dir, { withFileTypes: true })
+    .filter((entry) => !entry.name.startsWith('.'))
+    .flatMap((entry) => {
+      const full = path.join(dir, entry.name);
+      return entry.isDirectory() ? listFiles(full) : [full];
+    });
+}
+
 // Everything that should exist after install: Map<absolute path, content>.
 function desiredFiles(tools) {
   const files = new Map();
@@ -145,10 +166,15 @@ function desiredFiles(tools) {
     files.set(path.join(dir, instructionsFile), instructions);
     if (tool === 'claude') {
       files.set(
-        path.join(dir, 'hooks', 'agents-config', 'restrict-writes.mjs'),
+        path.join(HOOK_DIR, 'restrict-writes.mjs'),
         fs.readFileSync(path.join(REPO_ROOT, 'hooks', 'restrict-writes.mjs'), 'utf8'),
       );
     }
+  }
+
+  const toolsDir = path.join(REPO_ROOT, 'tools');
+  for (const file of listFiles(toolsDir)) {
+    files.set(path.join(SHARED_DIR, path.relative(toolsDir, file)), fs.readFileSync(file, 'utf8'));
   }
   return files;
 }
@@ -183,9 +209,9 @@ function install(tools) {
   }
 
   // Owned files that the repo no longer produces (e.g. a deleted agent).
-  const dirs = tools.map((t) => TARGETS[t].dir + path.sep);
+  const dirs = [...tools.map((t) => TARGETS[t].dir), SHARED_DIR];
   for (const file of Object.keys(manifest.files)) {
-    if (desired.has(file) || !dirs.some((dir) => file.startsWith(dir))) continue;
+    if (desired.has(file) || !dirs.some((dir) => isInside(file, dir))) continue;
     removeOwned(manifest, file);
   }
 
@@ -208,15 +234,31 @@ function removeOwned(manifest, file) {
     }
   }
   delete manifest.files[file];
+  const root = OWN_DIRS.find((dir) => isInside(file, dir));
+  if (root && !DRY) removeEmptyDirs(path.dirname(file), root);
+}
+
+// Removes a folder and its parents, up to and including root, while they are empty.
+function removeEmptyDirs(dir, root) {
+  if (dir !== root && !isInside(dir, root)) return;
+  if (fs.existsSync(dir)) {
+    if (fs.readdirSync(dir).length > 0) return;
+    fs.rmdirSync(dir);
+  }
+  removeEmptyDirs(path.dirname(dir), root);
 }
 
 function uninstall(tools) {
   const manifest = readManifest();
-  const dirs = tools.map((t) => TARGETS[t].dir + path.sep);
-  const files = Object.keys(manifest.files).filter((file) => dirs.some((dir) => file.startsWith(dir)));
-  if (files.length === 0) console.log('Nothing to uninstall.');
+  const ownedIn = (dirs) => Object.keys(manifest.files).filter((file) => dirs.some((dir) => isInside(file, dir)));
+  const files = ownedIn(tools.map((t) => TARGETS[t].dir));
   for (const file of files) removeOwned(manifest, file);
-  if (!DRY) fs.rmSync(path.join(TARGETS.claude.dir, 'hooks', 'agents-config'), { recursive: true, force: true });
+
+  // The shared files go with the last tool that uses them.
+  const inUse = ownedIn(TOOLS.map((t) => TARGETS[t].dir)).length > 0;
+  const shared = inUse ? [] : ownedIn([SHARED_DIR]);
+  for (const file of shared) removeOwned(manifest, file);
+  if (files.length + shared.length === 0) console.log('Nothing to uninstall.');
   writeManifest(manifest);
 }
 

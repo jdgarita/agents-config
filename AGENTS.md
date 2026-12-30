@@ -43,4 +43,6 @@ Six agents are available for work that benefits from delegation:
 - validator: runs the build, test and style checks and reports the result. Fixes nothing.
 - reviewer: read-only review of a change, with a verdict and findings by severity.
 
+Apart from the team, ads-analyst is a read-only specialist that reviews an app's Apple Ads campaigns. Use it only when asked about ads.
+
 Delegate only when it pays off. If the answer is in one or two files, read them directly. A subagent sees only its brief, so a brief states the goal, the essential context, the files it may touch, the commands to run, and what to return.
