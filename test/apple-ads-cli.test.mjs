@@ -38,7 +38,9 @@ const add = (rows) => [
 // A small Apple Ads: answers from the fixture the way the documentation says.
 function fakeApple(data, { currency = 'USD', override = () => undefined } = {}) {
   const calls = [];
+  let sent = 0; // every request, the token's included
   const fetch = async (url, options) => {
+    sent += 1;
     if (url === 'https://appleid.apple.com/auth/oauth2/token') return Response.json({ access_token: TOKEN, expires_in: 3600 });
     const route = url.replace('https://api.ads.apple.com/v1', '');
     const body = options.body && JSON.parse(options.body);
@@ -83,7 +85,7 @@ function fakeApple(data, { currency = 'USD', override = () => undefined } = {}) 
     }
     return { result: { rows, summary: { grandTotal: metrics(add(values), currency) } }, pagination: page(rows) };
   }
-  return { fetch, calls };
+  return { fetch, calls, sent: () => sent };
 }
 
 function setup({ config = CONFIG, credentials = {}, change = () => {}, ...options } = {}) {
@@ -121,7 +123,7 @@ function setup({ config = CONFIG, credentials = {}, change = () => {}, ...option
   };
   const reports = path.join(home, 'reports', 'lantern-notes-1000000001');
   const snapshots = () => (fs.existsSync(reports) ? fs.readdirSync(reports).map((f) => path.join(reports, f)) : []);
-  return { run, home, cwd, clock, setConfig, snapshots, calls: apple.calls };
+  return { run, home, cwd, clock, setConfig, snapshots, calls: apple.calls, sent: apple.sent };
 }
 
 const json = async (run) => JSON.parse((await run('report', '--format', 'json')).out);
@@ -137,6 +139,44 @@ test('ads cli: check lists the accounts and stops at a role that can write', asy
   assert.match(refused.out, /REFUSED/);
   for (const command of ['fetch', 'apps']) assert.equal((await writer.run(command)).code, 1);
   assert.ok(writer.calls.every((c) => c.route === '/acls'), 'no data was requested');
+});
+
+test('ads cli: allowWriteRoles accepts a role that can write, and says so', async () => {
+  const change = (data) => (data.acls[0].roles = ['API Account Read Only', 'API Campaign Manager']);
+  const off = await setup({ change, credentials: { allowWriteRoles: false } }).run('check');
+  assert.equal(off.code, 1);
+  assert.match(off.out, /REFUSED, not read-only/);
+  assert.match(off.err, /set "allowWriteRoles": true in credentials\.json/);
+
+  const writer = setup({ change, credentials: { allowWriteRoles: true } });
+  const checked = await writer.run('check');
+  assert.equal(checked.code, 0, checked.err);
+  assert.match(checked.out, /\[API Account Read Only, API Campaign Manager\] {2}accepted by "allowWriteRoles": the role can write, but this tool only reads\n/);
+  assert.match(checked.out, /Ready: ad account 700001 will be used/);
+
+  const warning = /^Warning: the API user's role can write to ad account 700001, accepted by "allowWriteRoles" in credentials\.json\. This tool only reads\.$/gm;
+  const reader = setup({ credentials: { allowWriteRoles: true } });
+  for (const command of ['apps', 'fetch']) {
+    const { code, out, err } = await writer.run(command);
+    assert.equal(code, 0, err);
+    assert.equal(err.match(warning)?.length, 1, command);
+    const plain = await reader.run(command);
+    assert.doesNotMatch(plain.err, /can write/, 'no warning for a read-only role');
+    if (command === 'apps') assert.equal(out, plain.out, 'stdout does not change');
+    else assert.match(out, /^Snapshot saved: .*\n$/);
+  }
+  assert.doesNotMatch(fs.readFileSync(writer.snapshots()[0], 'utf8'), /allowWriteRoles|can write/);
+});
+
+test('ads cli: an invalid allowWriteRoles stops before any request', async () => {
+  const { run, sent } = setup({ credentials: { allowWriteRoles: 'invented-value' } });
+  for (const command of ['check', 'apps', 'fetch']) {
+    const { code, out, err } = await run(command);
+    assert.equal(code, 1);
+    assert.match(err, /"allowWriteRoles" must be true or false/);
+    assert.doesNotMatch(out + err, /invented-value/);
+  }
+  assert.equal(sent(), 0, 'not even a token was requested');
 });
 
 test('ads cli: the ad account comes from --account or credentials.json', async () => {

@@ -14,7 +14,7 @@ Goal: a global, read-only `ads-analyst` agent, and a Node tool without dependenc
 ## Decisions
 
 - **The script calculates, the agent explains.** Every number and verdict comes from the tool, so that two runs over the same data agree.
-- **Read-only twice.** The tool refuses an ad account where the API user has any role other than Apple's three read-only ones. It checks only the account in use, in all its `/acls` entries; the user may have other roles on other accounts. Its client only knows a fixed list of read requests.
+- **Read-only twice.** The tool refuses an ad account where the API user has any role other than Apple's three read-only ones. It checks only the account in use, in all its `/acls` entries; the user may have other roles on other accounts. Its client only knows a fixed list of read requests. Since 2026-12-30 the role refusal is only the default: `allowWriteRoles` can lift it, but the request list stays fixed. That list covers only calls made through the tool.
 - **Apple Ads Platform API v1**, because the Campaign Management API v5 shuts down on 26 January 2027.
 - **Fetch and report are separate.** `fetch` saves a private snapshot; `report` works offline from it and reads the target CPA from `docs/ASO.md` each time. By default it takes the latest period that was settled when it was fetched, because the others lack installs.
 - **One Markdown file per app.** People read `docs/ASO.md`; the tool reads only its one `json apple-ads` block.

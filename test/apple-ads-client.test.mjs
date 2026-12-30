@@ -9,15 +9,18 @@ const READ = 'API Account Read Only';
 const acl = (id, ...roles) => ({ adAccount: { id, name: `Account ${id}` }, roles });
 
 // answer(path, body, attempt) returns a Response or a value to send as JSON.
-function setup(answer, { acls = [acl(1, READ)] } = {}) {
+function setup(answer, { acls = [acl(1, READ)], allowWriteRoles } = {}) {
   const calls = [];
   const sleeps = [];
   let clock = Date.parse('2030-03-10T12:00:00Z');
   let tokens = 0;
+  let sent = 0;
   const fetch = async (url, options) => {
+    sent += 1;
     if (url.startsWith('https://appleid.apple.com/')) return Response.json({ access_token: `token-${++tokens}`, expires_in: 3600 });
     const path = url.replace('https://api.ads.apple.com/v1', '');
-    calls.push({ path, method: options.method, headers: options.headers, body: options.body && JSON.parse(options.body) });
+    const { method, headers, redirect } = options;
+    calls.push({ path, method, headers, redirect, body: options.body && JSON.parse(options.body) });
     if (path === '/acls') return Response.json({ result: { acls } });
     const value = answer(path, calls.at(-1).body, calls.length);
     return value instanceof Response ? value : Response.json(value);
@@ -26,8 +29,8 @@ function setup(answer, { acls = [acl(1, READ)] } = {}) {
     sleeps.push(ms);
     clock += ms;
   };
-  const client = createClient({ credentials, fetch, now: () => new Date(clock), sleep });
-  return { client, calls, sleeps, wait: (ms) => (clock += ms) };
+  const client = createClient({ credentials: { ...credentials, allowWriteRoles }, fetch, now: () => new Date(clock), sleep });
+  return { client, calls, sleeps, sent: () => sent, wait: (ms) => (clock += ms) };
 }
 
 const empty = { result: [], pagination: { totalCount: 0 } };
@@ -42,20 +45,42 @@ test('ads client: headers on /acls and on data requests', async () => {
   assert.deepEqual(calls[1].body.pagination, { offset: 0, pageSize: 1000, fetchTotalCount: true });
 });
 
-test('ads client: only the listed read requests can be sent', async () => {
-  const { client, calls } = setup(() => empty);
-  await client.useAccount();
-  for (const [method, path] of [
+test('ads client: only the listed read requests can be sent, whatever the role', async () => {
+  const blocked = [
     ['POST', '/campaigns'],
     ['PUT', '/keywords/1'],
     ['DELETE', '/keywords/1'],
     ['POST', '/keywords/bulk-create'],
     ['GET', '/campaigns/query'],
     ['POST', '/campaigns/query?x=1'],
-  ]) {
-    await assert.rejects(client.request(method, path, {}), /Request not allowed/, `${method} ${path}`);
+    ['PATCH', '/campaigns/query'],
+    ['post', '/campaigns/query'],
+    ['POST', '/acls'],
+  ];
+  const allowed = [
+    ['GET', '/acls'],
+    ['POST', '/campaigns/query'],
+    ['POST', '/negative-keywords/query'],
+    ...['campaigns', 'adgroups', 'keywords', 'searchterms'].map((level) => ['POST', `/reports/apps/${level}/query`]),
+    ...['searchterm-low-volume', 'impression-share'].map((name) => ['POST', `/insights/apps/${name}/query`]),
+  ];
+  for (const options of [{}, { acls: [acl(1, 'API Campaign Manager')], allowWriteRoles: true }]) {
+    const { client, calls, sent } = setup(() => empty, options);
+    const refuseAll = async () => {
+      for (const [method, path] of blocked) {
+        await assert.rejects(client.request(method, path, {}), /Request not allowed/, `${method} ${path}`);
+      }
+    };
+    await refuseAll();
+    assert.equal(sent(), 0, 'not even a token was requested');
+    await client.useAccount();
+    const before = sent();
+    await refuseAll();
+    assert.equal(sent(), before);
+    for (const [method, path] of allowed) await client.request(method, path, method === 'POST' ? {} : undefined);
+    assert.deepEqual(calls.slice(1).map((c) => [c.method, c.path]), allowed);
+    for (const c of calls) assert.equal(c.redirect, 'error', `${c.method} ${c.path} must not follow redirects`);
   }
-  assert.equal(calls.length, 1);
 });
 
 test('ads client: a role that can write is refused before any data request', async () => {
@@ -68,6 +93,28 @@ test('ads client: a role that can write is refused before any data request', asy
   for (const role of [READ, 'API Read Only', 'Limited Access: API Read Only']) {
     const { client } = setup(() => empty, { acls: [acl(1, role)] });
     assert.equal((await client.useAccount()).id, '1');
+  }
+});
+
+test('ads client: allowWriteRoles accepts roles that can write, but not missing or unreadable ones', async () => {
+  const use = (acls, allowWriteRoles) => setup(() => empty, { acls, allowWriteRoles }).client.useAccount('1');
+  const writer = [acl(1, 'API Campaign Manager')];
+  for (const off of [undefined, false]) {
+    await assert.rejects(use(writer, off), /Refused: .*\[API Campaign Manager\].*set "allowWriteRoles": true in credentials\.json; the tool still only reads\.$/);
+  }
+  assert.equal((await use(writer, true)).canWrite, true);
+  assert.equal((await use([acl(1, READ, 'API Campaign Manager')], true)).canWrite, true);
+  assert.equal((await use([acl(1, READ), acl(1, 'Admin')], true)).canWrite, true, 'also in a later entry of the account');
+  assert.equal((await use([acl(1, READ), acl(2, 'Admin')], true)).canWrite, false, 'other accounts do not matter');
+
+  for (const roles of [[], [''], [null], ['Admin', { name: 'Admin' }], 'Admin', undefined]) {
+    for (const allow of [false, true]) {
+      await assert.rejects(use([{ adAccount: { id: 1 }, roles }], allow), (error) => {
+        assert.match(error.message, /Refused/);
+        assert.doesNotMatch(error.message, /allowWriteRoles/, 'the option would not help');
+        return true;
+      });
+    }
   }
 });
 

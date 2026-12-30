@@ -1,8 +1,9 @@
 // Read-only client for the Apple Ads Platform API v1.
 //
-// Two barriers keep it read-only: only the requests in ALLOWED can be sent, and
-// no data is requested until /acls shows that every role of the ad account in
-// use is one of Apple's read-only roles.
+// Only the requests in ALLOWED can be sent, whatever the roles of the API user.
+// As a second barrier, no data is requested until /acls shows that every role of
+// the ad account in use is one of Apple's read-only roles. The person can lift
+// only this second one, with "allowWriteRoles" in credentials.json.
 
 import { requestToken } from './auth.mjs';
 
@@ -60,6 +61,11 @@ function rowKey(path, row) {
 }
 
 export const isReadOnly = (acl) => acl.roles.length > 0 && acl.roles.every((role) => READ_ONLY_ROLES.includes(role));
+
+// Any named role that is not known as read-only is taken as one that can write.
+const hasNamedRoles = (acl) => acl.roles.length > 0 && acl.roles.every((role) => typeof role === 'string' && role.trim() !== '');
+
+export const isAccepted = (acl, allowWriteRoles) => isReadOnly(acl) || (allowWriteRoles === true && hasNamedRoles(acl));
 
 export function createClient({ credentials, fetch, now, sleep }) {
   let session = null;
@@ -157,10 +163,11 @@ export function createClient({ credentials, fetch, now, sleep }) {
     request,
     listAccounts,
 
-    // Chooses the ad account and refuses it unless it is read-only.
+    // Chooses the ad account and refuses it unless its roles are accepted.
+    // `canWrite` says whether any of them is not read-only.
     async useAccount(requested) {
       account = null;
-      account = chooseAccount(await listAccounts(), requested);
+      account = chooseAccount(await listAccounts(), requested, credentials.allowWriteRoles);
       return account;
     },
 
@@ -177,8 +184,8 @@ export function createClient({ credentials, fetch, now, sleep }) {
   };
 }
 
-// An account can come in several entries; all of them must be read-only.
-function chooseAccount(accounts, requested) {
+// An account can come in several entries; all of them must be accepted.
+function chooseAccount(accounts, requested, allowWriteRoles) {
   const list = accounts.map((a) => `  ${a.id}  ${a.name}  [${a.roles.join(', ')}]`).join('\n');
   if (accounts.length === 0) throw new Error('This API user has no ad accounts.');
   if (!requested && new Set(accounts.map((a) => a.id)).size > 1) {
@@ -187,14 +194,18 @@ function chooseAccount(accounts, requested) {
   const chosen = requested ? accounts.find((a) => a.id === String(requested)) : accounts[0];
   if (!chosen) throw new Error(`Ad account ${requested} is not available to this API user. Available:\n${list}`);
   if (!/^\d+$/.test(chosen.id)) throw new Error('Apple returned an ad account without a valid id.');
-  const refused = accounts.find((a) => a.id === chosen.id && !isReadOnly(a));
+  const entries = accounts.filter((a) => a.id === chosen.id);
+  const refused = entries.find((a) => !isAccepted(a, allowWriteRoles));
   if (refused) {
+    const option = isAccepted(refused, true)
+      ? ' To accept a role that can write, set "allowWriteRoles": true in credentials.json; the tool still only reads.'
+      : '';
     throw new Error(
       `Refused: the API user's roles on ad account ${refused.id} are [${refused.roles.join(', ') || 'none'}]. ` +
-        `This tool only runs with read-only roles: ${READ_ONLY_ROLES.join('; ')}. Create an API user with "API Account Read Only".`,
+        `This tool only runs with read-only roles: ${READ_ONLY_ROLES.join('; ')}. Create an API user with "API Account Read Only".${option}`,
     );
   }
-  return chosen;
+  return { ...chosen, canWrite: !entries.every(isReadOnly) };
 }
 
 function seconds(value) {

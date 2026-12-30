@@ -35,6 +35,17 @@ test('ads auth: credentials load, with the key path relative to the folder', () 
   assert.equal(credentials.privateKey.type, 'private');
 });
 
+test('ads auth: allowWriteRoles is off by default and accepts only true or false', () => {
+  assert.equal(loadCredentials(home()).allowWriteRoles, false);
+  for (const value of [true, false]) assert.equal(loadCredentials(home({ data: { allowWriteRoles: value } })).allowWriteRoles, value);
+  for (const value of ['hush', 'true', 1, 0, null, ['hush'], { hush: true }]) {
+    assert.throws(
+      () => loadCredentials(home({ data: { allowWriteRoles: value } })),
+      (error) => /credentials\.json: "allowWriteRoles" must be true or false, without quotes\.$/.test(error.message) && !error.message.includes('hush'),
+    );
+  }
+});
+
 test('ads auth: a key that others can read is refused', { skip: process.platform === 'win32' }, () => {
   assert.throws(() => loadCredentials(home({ mode: 0o640 })), /open to other users.*chmod 600/);
   assert.throws(() => loadCredentials(home({ mode: 0o604 })), /open to other users/);
@@ -67,6 +78,7 @@ test('ads auth: the token request is a form post, and a refusal hides the secret
   assert.deepEqual(result, { token: 'token-invented', expiresAt: now.getTime() + 3_600_000 });
   assert.equal(sent.url, 'https://appleid.apple.com/auth/oauth2/token');
   assert.equal(sent.options.headers['Content-Type'], 'application/x-www-form-urlencoded');
+  assert.equal(sent.options.redirect, 'error', 'the token request must not follow redirects');
   const form = new URLSearchParams(sent.options.body);
   assert.equal(form.get('grant_type'), 'client_credentials');
   assert.equal(form.get('scope'), 'searchadsorg');

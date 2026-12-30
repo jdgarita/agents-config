@@ -28,9 +28,11 @@ export function loadCredentials(env) {
   for (const key of ['clientId', 'teamId', 'keyId', 'privateKeyPath']) {
     if (typeof data?.[key] !== 'string' || data[key].trim() === '') throw new Error(`${file}: "${key}" is missing.`);
   }
+  const { allowWriteRoles = false } = data;
+  if (typeof allowWriteRoles !== 'boolean') throw new Error(`${file}: "allowWriteRoles" must be true or false, without quotes.`);
   const adAccountId = data.adAccountId === undefined || data.adAccountId === null ? null : String(data.adAccountId);
   const keyFile = path.resolve(home, data.privateKeyPath.replace(/^~(?=\/)/, userHome(env)));
-  return { clientId: data.clientId, teamId: data.teamId, keyId: data.keyId, adAccountId, privateKey: loadPrivateKey(keyFile) };
+  return { clientId: data.clientId, teamId: data.teamId, keyId: data.keyId, adAccountId, allowWriteRoles, privateKey: loadPrivateKey(keyFile) };
 }
 
 function loadPrivateKey(file) {

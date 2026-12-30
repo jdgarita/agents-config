@@ -81,7 +81,7 @@ The same `access` level is enforced differently, because the tools differ.
 | Orchestrator may call only its team | `Agent(...)`, when run with `--agent` | `subagent` rules | Prompt only |
 | Planner, validator, reviewer and ads-analyst cannot use the edit tools | Tool list | Permission rules | Prompt only |
 | Planner, validator, reviewer and ads-analyst do not change files through the shell | Prompt only | Prompt only | Prompt only |
-| Ads-analyst changes nothing in Apple Ads | Its tool: fixed list of read requests, read-only API roles | Same | Same |
+| Ads-analyst changes nothing in Apple Ads | Through its tool: fixed list of read requests. Outside it, through the shell: prompt only, and Apple refuses changes only if the API user's role is read-only (the tool requires one unless `allowWriteRoles` is set) | Same | Same |
 | Tester stays in test paths | Hook on Edit/Write | `edit` rules | Prompt only |
 | Implementer and tester do not edit files in a main checkout | Hook on Edit/Write | Prompt only (the orchestrator checks) | Prompt only (the orchestrator checks) |
 | Implementer commits only when its brief asks, on the current branch of its checkout | Prompt only | `shell` rules deny `git commit` even then (see below) | Prompt only |

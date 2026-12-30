@@ -6,7 +6,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { adsHome, loadCredentials } from './lib/auth.mjs';
-import { createClient, isReadOnly } from './lib/client.mjs';
+import { createClient, isAccepted, isReadOnly } from './lib/client.mjs';
 import { DEFAULT_CONFIG, appSlug, loadConfig, renderBlock } from './lib/config.mjs';
 import { DEFAULT_DAYS, SNAPSHOT_VERSION, addDays, choosePeriods, fetchApps, fetchSnapshot, isSettled, toDay } from './lib/fetch-report.mjs';
 import { stripControls, toJson, toMarkdown } from './lib/format.mjs';
@@ -91,12 +91,26 @@ function connect({ env, fetch, now, sleep }) {
   return { credentials, client: createClient({ credentials, fetch, now, sleep }) };
 }
 
+async function openAccount(context) {
+  const { credentials, client } = connect(context);
+  const account = await client.useAccount(context.values.account ?? credentials.adAccountId);
+  if (account.canWrite) {
+    context.note(`Warning: the API user's role can write to ad account ${account.id}, accepted by "allowWriteRoles" in credentials.json. This tool only reads.`);
+  }
+  return { client, account };
+}
+
+function describeAccess(account, allowWriteRoles) {
+  if (isReadOnly(account)) return 'read-only';
+  return isAccepted(account, allowWriteRoles) ? 'accepted by "allowWriteRoles": the role can write, but this tool only reads' : 'REFUSED, not read-only';
+}
+
 async function check(context) {
   const { credentials, client } = connect(context);
   const accounts = await client.listAccounts();
   context.print('Token: ok');
   for (const account of accounts) {
-    const state = isReadOnly(account) ? 'read-only' : 'REFUSED, not read-only';
+    const state = describeAccess(account, credentials.allowWriteRoles);
     context.print(`Account ${account.id}  ${account.name}  [${account.roles.join(', ')}]  ${state}`);
   }
   const chosen = await client.useAccount(context.values.account ?? credentials.adAccountId);
@@ -105,8 +119,7 @@ async function check(context) {
 }
 
 async function apps(context) {
-  const { credentials, client } = connect(context);
-  await client.useAccount(context.values.account ?? credentials.adAccountId);
+  const { client } = await openAccount(context);
   const list = await fetchApps({ client, now: context.now() });
   if (list.length === 0) context.print('No campaign of this ad account promotes an App Store app.');
   for (const { adamId, name, currency, countries, campaigns } of list) {
@@ -122,8 +135,7 @@ async function fetchCommand(context) {
   const config = loadConfig(path.resolve(cwd, values.config ?? DEFAULT_CONFIG));
   const days = values.days === undefined ? DEFAULT_DAYS : Number(values.days);
   const periods = choosePeriods({ days, end: values.end, now: now() });
-  const { credentials, client } = connect(context);
-  const account = await client.useAccount(values.account ?? credentials.adAccountId);
+  const { client, account } = await openAccount(context);
   const snapshot = await fetchSnapshot({ client, account, config, periods, now: now(), progress: note });
   for (const warning of snapshot.warnings) note(`Warning: ${warning}`);
   const file = saveSnapshot(path.join(adsHome(env), 'reports', appSlug(config)), snapshot);

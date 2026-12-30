@@ -8,7 +8,7 @@ It needs Node 20 or newer and has no dependencies. The installer of agents-confi
 
 Once per machine:
 
-1. In Apple Ads, an account administrator invites an API user: Account Settings > User Management > Invite Users, with the role **API Account Read Only**. The tool refuses an ad account where the user has any role that can write.
+1. In Apple Ads, an account administrator invites an API user: Account Settings > User Management > Invite Users, with the role **API Account Read Only**. By default the tool refuses an ad account where the user has any role that can write; see [Roles that can write](#roles-that-can-write).
 2. Create the key pair:
 
    ```sh
@@ -33,6 +33,14 @@ Once per machine:
 5. Run `node ~/.agents-config/tools/apple-ads/cli.mjs check`.
 
 Once per app: copy [ASO.template.md](ASO.template.md) to `docs/ASO.md` in the app's repo. The `apps` command prints the block to paste into it.
+
+### Roles that can write
+
+Keep a read-only role for as long as nothing needs to write. To use an API user whose role can write, such as API Campaign Manager, add `"allowWriteRoles": true` to `credentials.json`. Without it, or with `false`, the tool refuses the account.
+
+- **What it does:** accepts those roles. `check` marks the account, and `apps` and `fetch` print a warning on stderr.
+- **What it does not do:** it adds no write request to the tool, which sends only the fixed list of read requests in `lib/client.mjs`, whatever the role. That list covers only calls made through the tool.
+- **Risk:** with a read-only role, Apple itself refuses every change. With a role that can write, that barrier is gone: any program or agent that can read `credentials.json` and the private key could change campaigns and spend money. That includes `ads-analyst`: it has a shell in Claude Code, Codex and OpenCode, and only its instructions stop it from calling Apple outside the tool or from setting this option.
 
 ## Commands
 
