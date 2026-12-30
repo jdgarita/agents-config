@@ -62,6 +62,7 @@ const TARGETS = {
 // Files every tool uses: installed with any of them, removed with the last one.
 const SHARED_DIR = path.join(STATE_DIR, 'tools');
 const HOOK_DIR = path.join(TARGETS.claude.dir, 'hooks', 'agents-config');
+const HOOKS = ['restrict-writes.mjs', 'guard-main-checkout.mjs'];
 
 // Folders this script creates for itself, removed once they are empty.
 const OWN_DIRS = [HOOK_DIR, SHARED_DIR];
@@ -165,10 +166,9 @@ function desiredFiles(tools) {
     }
     files.set(path.join(dir, instructionsFile), instructions);
     if (tool === 'claude') {
-      files.set(
-        path.join(HOOK_DIR, 'restrict-writes.mjs'),
-        fs.readFileSync(path.join(REPO_ROOT, 'hooks', 'restrict-writes.mjs'), 'utf8'),
-      );
+      for (const hook of HOOKS) {
+        files.set(path.join(HOOK_DIR, hook), fs.readFileSync(path.join(REPO_ROOT, 'hooks', hook), 'utf8'));
+      }
     }
   }
 

@@ -52,7 +52,9 @@ test('install writes agents, hook and composed instructions for every tool', () 
     assert.ok(exists('.codex', 'agents', `${name}.toml`), name);
     assert.ok(exists('.config', 'opencode', 'agents', `${name}.md`), name);
   }
-  assert.ok(exists('.claude', 'hooks', 'agents-config', 'restrict-writes.mjs'));
+  for (const hook of ['restrict-writes.mjs', 'guard-main-checkout.mjs']) {
+    assert.equal(read('.claude', 'hooks', 'agents-config', hook), fs.readFileSync(path.join(REPO_ROOT, 'hooks', hook), 'utf8'));
+  }
   assert.equal(read('.claude', 'agents', 'extra.md'), 'raw extra\n');
   assert.ok(!exists('.codex', 'agents', 'extra.md'), 'raw files go to their own tool only');
   for (const file of [['.claude', 'CLAUDE.md'], ['.codex', 'AGENTS.md'], ['.config', 'opencode', 'AGENTS.md']]) {
@@ -139,6 +141,7 @@ test('uninstalling one tool keeps the hook and the shared files of the others', 
   assert.ok(!exists('.codex', 'agents', 'tester.toml'));
   assert.ok(exists('.claude', 'agents', 'tester.md'));
   assert.ok(exists(...HOOKS, 'restrict-writes.mjs'));
+  assert.ok(exists(...HOOKS, 'guard-main-checkout.mjs'));
   assert.ok(exists(...SHARED, 'apple-ads', 'cli.mjs'));
 
   run('install.mjs', ['--uninstall', '--tools', 'claude'], home);
@@ -201,8 +204,22 @@ test('uninstall leaves files it does not own', () => {
   run('install.mjs', ['--uninstall'], home);
   assert.equal(read(...HOOKS, 'my-hook.mjs'), 'my hook\n');
   assert.ok(!exists(...HOOKS, 'restrict-writes.mjs'));
+  assert.ok(!exists(...HOOKS, 'guard-main-checkout.mjs'));
   assert.equal(read(...SHARED, 'my-tool.mjs'), 'my tool\n');
   assert.ok(!exists(...SHARED, 'apple-ads'));
+});
+
+test('an unowned main-checkout guard is backed up, then restored by uninstall', () => {
+  const { home, install, read } = fixture();
+  const guard = path.join(home, ...HOOKS, 'guard-main-checkout.mjs');
+  fs.mkdirSync(path.dirname(guard), { recursive: true });
+  fs.writeFileSync(guard, 'my own guard\n');
+  assert.match(install(), /replace .*guard-main-checkout\.mjs .*original backed up/);
+  assert.equal(read(...HOOKS, 'guard-main-checkout.mjs'), fs.readFileSync(path.join(REPO_ROOT, 'hooks', 'guard-main-checkout.mjs'), 'utf8'));
+  const { files } = JSON.parse(read('.agents-config', 'manifest.json'));
+  assert.equal(fs.readFileSync(files[guard].backup, 'utf8'), 'my own guard\n');
+  run('install.mjs', ['--uninstall'], home);
+  assert.equal(read(...HOOKS, 'guard-main-checkout.mjs'), 'my own guard\n');
 });
 
 test('re-install removes files the overlay no longer provides and keeps hand edits', () => {

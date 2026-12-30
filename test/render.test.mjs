@@ -56,9 +56,45 @@ test('claude: tester has no shell', () => {
   assert.match(render('claude', agents.tester), /^tools: Read, Grep, Glob, Edit, Write$/m);
 });
 
-test('claude: only the tester gets the write-scope hook', () => {
-  assert.match(render('claude', agents.tester), /restrict-writes\.mjs\\" tester"$/m);
-  assert.doesNotMatch(render('claude', agents.implementer), /hooks:/);
+// The commands of every hook in a rendered Claude agent, in order.
+const hookCommands = (out) => [...out.matchAll(/^ {10}command: (".*")$/gm)].map((m) => JSON.parse(m[1]));
+const RESTRICT = 'node "$HOME/.claude/hooks/agents-config/restrict-writes.mjs" tester';
+const GUARD = 'node "$HOME/.claude/hooks/agents-config/guard-main-checkout.mjs"';
+
+test('claude: the implementer gets only the main-checkout guard', () => {
+  const out = render('claude', agents.implementer);
+  assert.deepEqual(hookCommands(out), [GUARD]);
+  assert.equal(out.match(/matcher: "Edit\|Write"/g).length, 1);
+});
+
+test('claude: the tester gets the write-scope hook and then the guard, under one matcher', () => {
+  const out = render('claude', agents.tester);
+  assert.deepEqual(hookCommands(out), [RESTRICT, GUARD]);
+  assert.equal(out.match(/matcher:/g).length, 1);
+});
+
+test('claude: agents that do not edit get no hooks', () => {
+  for (const name of ['orchestrator', 'planner', 'validator', 'reviewer', 'ads-analyst']) {
+    assert.doesNotMatch(render('claude', agents[name]), /hooks:/, name);
+  }
+});
+
+test('codex and opencode: no hook in any agent', () => {
+  for (const tool of ['codex', 'opencode']) {
+    for (const agent of Object.values(agents)) {
+      assert.doesNotMatch(render(tool, agent), /PreToolUse|guard-main-checkout|restrict-writes|^checkout/m, `${tool} ${agent.meta.name}`);
+    }
+  }
+});
+
+test('checkout: any and a missing key add no guard; other values are rejected', () => {
+  const agent = (extra) => ({ meta: { name: 'x', description: 'd', role: 'subagent', access: 'write', ...extra }, body: 'b\n' });
+  assert.doesNotMatch(render('claude', validateAgent(agent({}))), /hooks:/);
+  assert.doesNotMatch(render('claude', validateAgent(agent({ checkout: 'any' }))), /hooks:/);
+  assert.deepEqual(hookCommands(render('claude', validateAgent(agent({ checkout: 'worktree' })))), [GUARD]);
+  for (const checkout of ['main', '', true]) {
+    assert.throws(() => validateAgent(agent({ checkout })), /checkout must be one of worktree, any/);
+  }
 });
 
 test('codex: valid shape, effort set, no model key', () => {

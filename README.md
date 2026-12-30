@@ -20,9 +20,18 @@ Usual flow: planner (larger changes, with your approval) → implementer → tes
 The process lives here, in the shared agents: how to plan, delegate, test, validate, review and report. A project adds only what is its own: paths, commands, priorities and rules that its documents do not already state.
 
 Starting the orchestrator:
-- Claude Code: `claude --agent orchestrator`
+- Claude Code: `claude --worktree <name> --agent orchestrator`
 - OpenCode: it is a primary agent; switch to it in the session.
 - Codex: ask the session to use the `orchestrator` agent.
+
+### One task, one worktree
+
+By default the team works in a linked git worktree, not in the repository's main checkout. **This applies to everyone who installs these agents:**
+- The orchestrator stops when it finds itself in a main checkout, unless you tell it to go on.
+- In Claude Code, a hook also blocks the implementer and the tester from editing files in a main checkout, however you start them.
+- Once the validator is green, the orchestrator has the implementer commit each finished step on the worktree's branch. Nobody pushes, merges, tags or opens a pull request unless you ask.
+
+To work in the main checkout instead, see "Main checkout" under [Guardrails](#guardrails).
 
 ### Specialists
 
@@ -36,7 +45,7 @@ Run it from the app's repo with `claude --agent ads-analyst`, or ask a session t
 AGENTS.md            base instructions for every tool
 agents/*.md          the agents, written once (source of truth)
 dist/                generated per-tool files (committed, do not edit)
-hooks/               write-scope guard for Claude Code
+hooks/               write-scope and main-checkout guards for Claude Code
 scripts/             build, install, init-project, sync-project
 tools/               programs that agents run (installed with them)
 docs/plans/          design notes for larger changes
@@ -52,6 +61,7 @@ name: tester
 description: When to use it, and when not to.
 role: subagent          # or primary
 access: edit-scoped     # delegate-only | read-only | read-shell | write | write-scoped | edit-scoped
+checkout: worktree      # optional: worktree | any (default)
 claude: { model: haiku, color: yellow }
 codex: { effort: low }
 opencode: { color: "#ca8a04", steps: 30 }
@@ -73,11 +83,15 @@ The same `access` level is enforced differently, because the tools differ.
 | Planner, validator, reviewer and ads-analyst do not change files through the shell | Prompt only | Prompt only | Prompt only |
 | Ads-analyst changes nothing in Apple Ads | Its tool: fixed list of read requests, read-only API roles | Same | Same |
 | Tester stays in test paths | Hook on Edit/Write | `edit` rules | Prompt only |
-| Subagents cannot commit or push | Prompt only | `shell` deny rules | Prompt only |
+| Implementer and tester do not edit files in a main checkout | Hook on Edit/Write | Prompt only (the orchestrator checks) | Prompt only (the orchestrator checks) |
+| Implementer commits only when its brief asks, on the worktree's branch | Prompt only | `shell` deny rules: it cannot commit at all | Prompt only |
+| Other subagents cannot commit | Prompt only (the tester has no shell) | `shell` deny rules (the tester has no shell) | Prompt only |
+| Subagents cannot push | Prompt only (the tester has no shell) | `shell` deny rules (the tester has no shell) | Prompt only |
 
 Known limits:
 - **Codex** has no per-agent sandbox, tool list or spawn restriction. Agents inherit the session's permissions, so every rule above is an instruction, not a barrier. Use the session's own sandbox and approval settings as the real guardrail.
 - **Claude Code**: the tester's hook covers the Edit and Write tools. The tester has no shell (`edit-scoped`), so it cannot write a file through a command. A project that sets it back to `write-scoped` opens that route again (see Guardrails).
+- **OpenCode** denies `git commit` to every subagent, so the implementer cannot make the commits the orchestrator asks for. The changes stay in the working tree for you to commit.
 - **OpenCode** output follows the V2 documentation but has not been run by the author yet. The agents set no `model`, so they use the session's model.
 - Codex agents also set no `model` (only reasoning effort). Add `model` to the `codex:` line of an agent to pin one.
 
@@ -94,7 +108,7 @@ node scripts/install.mjs
 The installer:
 - writes the agents to `~/.claude/agents`, `~/.codex/agents` and `~/.config/opencode/agents`;
 - writes the instructions (base `AGENTS.md` plus your local overlay) to `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md` and `~/.config/opencode/AGENTS.md`;
-- installs the hook to `~/.claude/hooks/agents-config/`;
+- installs the two hooks, `restrict-writes.mjs` and `guard-main-checkout.mjs`, to `~/.claude/hooks/agents-config/` (Claude Code only);
 - installs what is under `tools/` to `~/.agents-config/tools/`, shared by all three tools;
 - skips a tool whose CLI is not on `PATH`, unless you name it with `--tools`.
 
@@ -182,8 +196,14 @@ Access levels:
 ## Guardrails
 
 - **Write scopes.** `.agents/guardrails.json` maps an agent to the globs it may write to: `{ "writeScopes": { "tester": ["tests/**"] } }`. For the Claude Code hook, no entry means no limit, an empty list means nothing may be written, and a file that cannot be parsed blocks all writes. In OpenCode, a missing or empty list leaves edits unrestricted. `*` stays inside one path segment and `**` crosses segments. In Claude Code the hook checks only Edit and Write, so a `write-scoped` agent can still write through the shell; use `edit-scoped` when the limit must hold, and let another agent run the commands. `edit-scoped` only closes the shell route: in Claude Code the limit still needs the installed hook and a `writeScopes` entry for the agent, and in Codex it remains prompt only.
+- **Main checkout.** An agent with `checkout: worktree` in its header (the implementer and the tester) gets a Claude Code hook that blocks Edit and Write on files in a repository's main checkout, including its submodules. Linked worktrees and files outside git are allowed.
+  - To allow the main checkout for one session, start it with `AGENTS_ALLOW_MAIN_CHECKOUT=1 claude --agent orchestrator`, and tell the orchestrator to work there.
+  - To turn the hook off for a project, set `checkout: any` in that project's `.agents/agents/implementer.md` and `tester.md` (each with `extends`) and sync. The inherited prompts stay the same, so also state in the project's rules that work in the main checkout is allowed.
+  - The hook sees only Edit and Write. A shell command that writes files is not blocked; for that there is only the prompt.
+  - The hook is a file on each machine, not in the project. Where it is not installed, for example for a teammate who has a project's generated agents but not this repo, Claude Code reports a hook error and **the edit goes ahead**: there is no protection. Run the installer on each machine that needs it. The same is true of the write-scope hook.
+  - Codex and OpenCode have no such hook, and `checkout` changes nothing in their output.
 - **Base deny rules.** `--merge-settings` adds these to `~/.claude/settings.json`: force push, `git reset --hard`, `rm -rf`, and reading `.env` files. Settings for Codex and OpenCode are never modified; add the equivalent rules by hand (the project templates show the OpenCode form).
-- **Git.** The instructions tell every agent not to commit, push, merge, tag or open a pull request unless asked.
+- **Git.** The instructions tell every agent not to commit, push, merge, tag or open a pull request unless asked. The orchestrator asks the implementer to commit finished, validated steps, only on the worktree's branch.
 
 ## Changing the team
 

@@ -107,3 +107,21 @@ test('extends: a project tester can switch to write-scoped', () => {
   assert.equal(tester.meta.access, 'write-scoped');
   assert.match(render('claude', tester), /^tools: Read, Grep, Glob, Edit, Write, Bash$/m);
 });
+
+test('extends: the main-checkout guard is inherited, and a project can turn it off', () => {
+  const load = (header) => {
+    const root = project({
+      'implementer.md': `---\nextends: implementer\n${header}---\n\nProject rules.\n`,
+      'tester.md': `---\nextends: tester\n${header}---\n\nProject rules.\n`,
+    });
+    return loadProjectAgents(path.join(root, '.agents', 'agents'), base).map((agent) => render('claude', agent));
+  };
+  for (const out of load('')) assert.match(out, /guard-main-checkout\.mjs/);
+
+  const [implementer, tester] = load('checkout: any\n');
+  assert.doesNotMatch(implementer, /hooks:/);
+  assert.doesNotMatch(tester, /guard-main-checkout/);
+  assert.match(tester, /restrict-writes\.mjs\\" tester"$/m, 'the write scope stays');
+
+  assert.throws(() => load('checkout: main\n'), /checkout must be one of/);
+});

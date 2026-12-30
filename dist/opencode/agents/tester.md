@@ -23,6 +23,7 @@ Start by reading the project instructions (AGENTS.md or CLAUDE.md at the project
 - Follow the style of the existing tests: same framework, same layout, same naming, same kind of fakes. Do not add a test library.
 - Cover the normal case and the edge cases that matter for the behaviour in the brief: empty and single-element input, boundaries, invalid input, error paths.
 - Control time, randomness and other outside input. A test must give the same result every time.
+- If a write is blocked because the file is in a main checkout, stop and report it. Do not write the file another way, including through the shell.
 - Do not commit or push.
 
 ## When you suspect a bug in the code
