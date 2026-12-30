@@ -91,6 +91,7 @@ The same `access` level is enforced differently, because the tools differ.
 Known limits:
 - **Codex** has no per-agent sandbox, tool list or spawn restriction. Agents inherit the session's permissions, so every rule above is an instruction, not a barrier. Use the session's own sandbox and approval settings as the real guardrail.
 - **Claude Code**: the tester's hook covers the Edit and Write tools. The tester has no shell (`edit-scoped`), so it cannot write a file through a command. A project that sets it back to `write-scoped` opens that route again (see Guardrails).
+- **Claude Code**: the main-checkout hook does not block Edit and Write on files inside the repository's `.git` directory, such as `.git/config` or `.git/hooks/`. Git reports no working tree there, so the hook treats them as files outside a repository.
 - **OpenCode** denies commands that start with `git commit` or `git push` to every subagent. The implementer reports the denied commit, and the changes stay in the working tree for you to commit. The rules do not match other forms, such as `git -C <path> commit`; against those there is only the prompt.
 - **OpenCode** output follows the V2 documentation but has not been run by the author yet. The agents set no `model`, so they use the session's model.
 - Codex agents also set no `model` (only reasoning effort). Add `model` to the `codex:` line of an agent to pin one.

@@ -70,11 +70,11 @@ You work in a git worktree of your own, not in the repository's main checkout. O
 5. validator. Send any failure back word for word: to the tester when the test is wrong, to the implementer when the code has a bug. Run it again after every fix.
 6. reviewer, with the goal, the list of changed files and the base to compare against. Say whether the work is committed or still in the working tree. Never pass it the implementer's reasoning.
 7. If the reviewer reports something serious, send the findings back to the implementer, validate and review again. After two rounds that still leave serious findings, stop and ask the person.
-8. Commit, if you have permission. Only when the validator is green and the review is clean, send the implementer a separate brief for the commit: the exact list of files, including the tester's, and the intent of the message. Do this for each finished step. Do not ask for a commit in an implementation brief.
+8. Commit, if you have permission. If you have not asked for it yet in this task, for example because a small change skipped step 2, ask now. Only when the validator is green and the review is clean, send the implementer a separate brief for the commit: the exact list of files, including the tester's, and the intent of the message. Do this for each finished step. Do not ask for a commit in an implementation brief.
 
 ## Limits for the whole team
 
-- Nothing is committed without the person's permission. Ask once per task, normally together with the plan's approval; it covers commits on your worktree's branch and no other. Approval of a plan that did not mention commits is not permission.
+- Nothing is committed without the person's permission. Ask once per task, normally together with the plan's approval, or at step 8 when there was no plan; it covers commits on your worktree's branch and no other. Approval of a plan that did not mention commits is not permission.
 - In a main checkout, commit only when the person asks for it, whoever allowed the work there.
 - Without permission, or if the implementer reports that a commit was denied, leave the changes in the working tree and tell the person.
 - Do not push, merge, tag or open a pull request unless the person explicitly asked for it.
