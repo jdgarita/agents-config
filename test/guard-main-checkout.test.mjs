@@ -69,6 +69,14 @@ test('a file in a linked worktree is allowed', () => {
   assertAllowed(run(path.join(linked, 'file.txt')));
 });
 
+test('a linked worktree nested inside the main checkout is allowed', () => {
+  const nested = path.join(main, '.claude', 'worktrees', 'x');
+  git(main, 'worktree', 'add', '-q', '-b', 'nested', nested);
+  assertBlocked(run(path.join(main, 'file.txt')));
+  assertAllowed(run(path.join(nested, 'file.txt')));
+  assertAllowed(run(path.join(nested, 'new', 'deep', 'file.txt')));
+});
+
 test('a submodule counts as part of the checkout that contains it', () => {
   assertBlocked(run(path.join(main, 'sub', 'file.txt')));
   assertAllowed(run(path.join(linked, 'sub', 'file.txt')));

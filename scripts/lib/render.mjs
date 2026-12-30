@@ -144,7 +144,8 @@ function renderOpencode({ meta, body }, { editGlobs, generatedFrom } = {}) {
     if (meta.access !== 'edit-scoped') {
       rules.push(rule('shell', '*', 'allow'));
       // Stricter than the prompts: the implementer may commit when its brief asks,
-      // but in OpenCode the person makes the commits.
+      // but here a plain `git commit` is denied and left to the person. Other forms
+      // (`git -C <path> commit`) do not match; the prompt covers those.
       for (const cmd of ['git commit *', 'git push', 'git push *']) rules.push(rule('shell', cmd, 'deny'));
     }
   }
