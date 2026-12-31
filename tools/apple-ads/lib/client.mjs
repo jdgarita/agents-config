@@ -116,6 +116,8 @@ export function createClient({ credentials, fetch, now, sleep }) {
       const data = await response.json().catch(() => null);
       if (!response.ok) throw new Error(hideToken(describeError(response.status, method, path, data)));
       if (data === null || typeof data !== 'object') throw new Error(`Apple Ads answered ${method} ${path} with something that is not JSON.`);
+      // Apple can send an error with HTTP 200, even next to rows, when only a part failed.
+      if (data.error) throw new Error(hideToken(describeError(response.status, method, path, data)));
       return data;
     }
   }
@@ -131,8 +133,8 @@ export function createClient({ credentials, fetch, now, sleep }) {
     for (let page = 0; page < MAX_PAGES; page++) {
       const data = await request('POST', path, { ...body, pagination: { offset: rows.length, ...pagination } });
       first ??= data;
-      const batch = rowsOf(data);
-      if (!Array.isArray(batch)) throw new Error(`Apple Ads answered ${path} without a list of results.`);
+      const batch = rowsOf(data) ?? (path.startsWith('/reports/') && rows.length === 0 && provesEmpty(data) ? [] : null);
+      if (!Array.isArray(batch)) throw new Error(`Apple Ads answered ${path} without a list of results. ${describeAnswer(body, data)}`);
       const keys = batch.map(keyOf).filter((key) => key !== null);
       const repeated = keys.filter((key) => seen.has(key)).length;
       if (repeated > 0) {
@@ -179,7 +181,7 @@ export function createClient({ credentials, fetch, now, sleep }) {
     async queryRows(path, body) {
       const sorted = path.startsWith('/insights/') ? { ...body, sorting: INSIGHT_SORTING } : body;
       const { rows, first } = await pages(path, sorted, { pageSize: REPORT_PAGE_SIZE }, (data) => data.result?.rows, (row) => rowKey(path, row));
-      return { rows, grandTotal: first.result.summary?.grandTotal ?? null };
+      return { rows, grandTotal: first.result?.summary?.grandTotal ?? null };
     },
   };
 }
@@ -214,12 +216,70 @@ function seconds(value) {
   return Number.isFinite(number) && number >= 0 ? number : null;
 }
 
+const isPlainObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+const hasOnly = (value, keys) => isPlainObject(value) && Object.keys(value).every((key) => keys.includes(key));
+
+// Apple leaves the list of a report out when nothing matches: { result: {},
+// pagination: { totalCount: 0 } }. A missing list means "no rows" only with that
+// zero and nothing else in the result except a grand total of zero; it must never
+// hide spend.
+function provesEmpty({ result, pagination }) {
+  if (pagination?.totalCount !== 0) return false;
+  if (result === null || result === undefined) return true;
+  if (!hasOnly(result, ['rows', 'summary']) || (result.rows ?? null) !== null) return false;
+  const summary = result.summary ?? {};
+  if (!hasOnly(summary, ['grandTotal'])) return false;
+  const total = summary.grandTotal ?? {};
+  return isPlainObject(total) && Object.values(total).every((value) => value === null || isZero(hasOnly(value, ['amount', 'currency']) ? value.amount : value));
+}
+
+const isZero = (value) => value === 0 || (typeof value === 'string' && value.trim() !== '' && Number(value) === 0);
+
+// Which query failed and the shape of its answer: known field names, types,
+// lengths and the total count. No other value, because the message may be shared.
+function describeAnswer({ timeRange, groupBy, options }, data) {
+  const query = [
+    timeRange && `${timeRange.start} to ${timeRange.end}`,
+    groupBy && `grouped by ${groupBy.join(', ')}`,
+    options?.includeRows && `with ${options.includeRows.join(', ')}`,
+  ].filter(Boolean).join(', ');
+  const total = data.pagination?.totalCount;
+  const count = typeof total === 'number' ? ` Total count: ${total}.` : '';
+  return `${query && `Query: ${query}. `}Shape of the answer: ${shapeOf(data)}.${count}`;
+}
+
+const SHAPE_DEPTH = 5;
+const SHAPE_KEYS = 20; // in the whole answer
+const KNOWN_FIELDS = new Set([
+  ...['result', 'rows', 'summary', 'grandTotal', 'pagination', 'offset', 'pageSize', 'totalCount'],
+  ...['metadata', 'totalMetrics', 'granularMetrics', 'insights', 'id', 'name', 'countryOrRegion'],
+  ...['localSpend', 'amount', 'currency', 'impressions', 'taps', 'tapInstalls', 'viewInstalls'],
+]);
+
+// Any other key could be data, such as an id or a name, so it is shown as "?".
+function shapeOf(value, depth = 0, budget = { keys: SHAPE_KEYS }) {
+  if (value === null) return 'null';
+  if (Array.isArray(value)) return `array(${value.length})${value.length > 0 && depth < SHAPE_DEPTH ? ` of ${shapeOf(value[0], depth + 1, budget)}` : ''}`;
+  if (typeof value !== 'object') return typeof value;
+  if (depth === SHAPE_DEPTH) return 'object';
+  const keys = Object.keys(value);
+  const fields = [];
+  while (fields.length < keys.length && budget.keys > 0) {
+    budget.keys -= 1;
+    const key = keys[fields.length];
+    fields.push(`${KNOWN_FIELDS.has(key) ? key : '?'}: ${shapeOf(value[key], depth + 1, budget)}`);
+  }
+  if (fields.length < keys.length) fields.push(`${keys.length - fields.length} more`);
+  return `{${fields.join(', ')}}`;
+}
+
 function describeError(status, method, path, data) {
   const error = data?.error;
   const details = Array.isArray(error?.details) ? error.details.map((d) => d?.message ?? d?.code) : [];
   const said = [error?.code, error?.message, ...details].filter((x) => typeof x === 'string').join(' - ');
   const hint =
     {
+      200: 'The answer carries an error, so its data may be incomplete.',
       401: 'The token was not accepted. Check credentials.json and the API key in Apple Ads.',
       403: 'The API user may not read this. Check its role and its access to this ad account.',
     }[status] ?? '';

@@ -99,5 +99,7 @@ Search terms are added up over the app's campaigns:
 - View-through installs are shown but never used in a verdict.
 - Installs say nothing about revenue or retention.
 - Deleted campaigns are left out, with a warning if they spent anything.
-- When Apple's grand total and the rows differ, the report warns.
+- Apple leaves the list of rows out of a report when nothing matches, for example for a paused campaign. The tool reads that as no rows only when the total count is 0 and the result holds nothing else, except a grand total of zero. Any other answer without a list stops the run. The message names the query, the shape of the answer and its total count. It shows no other value, and `?` for any field name that the tool does not know.
+- An answer with an error stops the run, even if it also has rows. For the weekly insights, this and a missing list are only a warning, and that insight is left out.
+- When Apple's grand total and the rows differ, the report warns. It also warns when the spend or tap installs of a campaign differ from the sum of its ad groups in the current period.
 - `LIMITED` campaigns and ad groups count as running, because they still serve ads.

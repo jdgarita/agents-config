@@ -145,6 +145,16 @@ function checkCountries(entities, label, warnings) {
   if (wrong.length > 0) warnings.push(`${label}: for ${wrong.length} of them the countries do not add up to the total. Verdicts use the countries.`);
 }
 
+// The ad groups of a campaign must account for all of its spend and installs.
+function checkAdGroups(adGroups, campaign, label, warnings) {
+  const total = sumMetrics(campaign.countries.map((c) => c.metrics));
+  const sum = sumMetrics(adGroups.map((group) => group.total));
+  const differences = [];
+  if (sum.spend !== total.spend) differences.push(`spend ${fromMicros(sum.spend)} of ${fromMicros(total.spend)}`);
+  if (sum.tapInstalls !== total.tapInstalls) differences.push(`tapInstalls ${sum.tapInstalls} of ${total.tapInstalls}`);
+  if (differences.length > 0) warnings.push(`${label}: they do not add up to the campaign (${differences.join(', ')}).`);
+}
+
 // ----------------------------------------------------------------- Campaigns
 
 // Deleted campaigns are left out here, whatever the API returns by default.
@@ -243,6 +253,7 @@ async function fetchCampaign({ client, entry, periods, base, snapshot }) {
     bid: packMoney(metadata.bidStrategy?.bid, currency) ?? entry.bid,
   }));
   checkCountries(adGroups, label('Ad groups'), warnings);
+  checkAdGroups(adGroups, entry, label('Ad groups'), warnings);
   snapshot.adGroups.push(...adGroups.map(pack));
   if (!entry.search) return;
 

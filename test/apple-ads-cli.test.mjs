@@ -83,6 +83,7 @@ function fakeApple(data, { currency = 'USD', override = () => undefined } = {}) 
       else if (current.length > 0) push(add(current.map(([, value]) => value)));
       else if (empty) rows.push({ metadata: entry.metadata });
     }
+    if (rows.length === 0) return { result: {}, pagination: page(rows) };
     return { result: { rows, summary: { grandTotal: metrics(add(values), currency) } }, pagination: page(rows) };
   }
   return { fetch, calls, sent: () => sent };
@@ -460,6 +461,31 @@ test('ads cli: warns when the rows and the grand total differ', async () => {
       : undefined;
   const { err } = await setup({ override }).run('fetch');
   assert.match(err, /Search terms of campaign .* do not add up to Apple's grand total \(spend 0\.00 of 3\.00/);
+});
+
+test('ads cli: warns when a campaign and its ad groups differ', async () => {
+  const warning = /Ad groups of campaign "Discovery \| US\+JP": they do not add up to the campaign/;
+  const none = (route) => (route === '/reports/apps/adgroups/query' ? Response.json({ result: {}, pagination: { totalCount: 0 } }) : undefined);
+  const { code, err } = await setup({ override: none }).run('fetch');
+  assert.equal(code, 0, err);
+  assert.match(err, new RegExp(`${warning.source} \\(spend 0\\.00 of 72\\.00, tapInstalls 0 of 20\\)\\.`));
+  assert.doesNotMatch(err, /campaign "Search tab": they do not/, 'neither side has activity');
+
+  const installs = (data) => (data.reports.adgroups[0].current.US[3] = 19);
+  assert.match((await setup({ change: installs }).run('fetch')).err, /to the campaign \(tapInstalls 19 of 20\)/);
+  const before = (data) => (data.reports.adgroups[0].previous = ['1.00', 1, 1, 1]);
+  assert.doesNotMatch((await setup({ change: before }).run('fetch')).err, warning, 'only the current period');
+});
+
+test('ads cli: an error next to rows stops the run, but not for insights', async () => {
+  const fail = (part) => (route) =>
+    route.includes(part) ? Response.json({ result: { rows: [] }, pagination: { totalCount: 0 }, error: { code: 'PARTIAL' } }) : undefined;
+  const required = setup({ override: fail('/adgroups/') });
+  assert.equal((await required.run('fetch')).code, 1);
+  assert.deepEqual(required.snapshots(), []);
+  const { code, err } = await setup({ override: fail('/insights/') }).run('fetch');
+  assert.equal(code, 0, err);
+  assert.match(err, /Impression share not available: .*PARTIAL/);
 });
 
 test('ads cli: other currencies are rejected', async () => {

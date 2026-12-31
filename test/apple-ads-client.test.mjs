@@ -202,6 +202,113 @@ test('ads client: empty results, missing totals and pages that stop early', asyn
   await assert.rejects(run(() => ({ result: null })), /without a list/);
 });
 
+// What Apple sends when no row matches a report.
+const nothing = (total = 0) => ({ result: {}, pagination: { offset: 0, pageSize: 0, totalCount: total } });
+
+async function queryReport(answer, body = {}) {
+  const { client } = setup(answer);
+  await client.useAccount();
+  return client.queryRows('/reports/apps/adgroups/query', body);
+}
+
+test('ads client: a missing list is empty only when the answer proves it', async () => {
+  const zero = { localSpend: { amount: '0', currency: 'USD' }, impressions: 0, ttr: null };
+  const { pagination } = nothing();
+  for (const [answer, grandTotal] of [
+    [nothing(), null],
+    [{ pagination }, null],
+    [{ result: null, pagination }, null],
+    [{ result: { rows: null, summary: { grandTotal: zero } }, pagination }, zero],
+  ]) {
+    assert.deepEqual(await queryReport(() => answer), { rows: [], grandTotal }, JSON.stringify(answer));
+  }
+
+  const total = (grandTotal) => ({ result: { summary: { grandTotal } }, pagination });
+  for (const answer of [
+    { result: {} },
+    { result: {}, pagination: {} },
+    nothing(3),
+    nothing('0'),
+    { result: { rows: {} }, pagination },
+    total({ ...zero, impressions: 1 }),
+    total({ ...zero, localSpend: { amount: '0.01', currency: 'USD' } }),
+    total({ ...zero, localSpend: {} }),
+    total({ ...zero, localSpend: { amount: '0', currency: 'USD', other: 5 } }),
+    total({ ...zero, taps: [] }),
+    total([]),
+    total(5),
+    { result: { items: [{ id: 1 }] }, pagination },
+    { result: [{ id: 1 }], pagination },
+    { result: [], pagination },
+    { result: { summary: { total: { taps: 4 } } }, pagination },
+    { result: { summary: [] }, pagination },
+  ]) {
+    await assert.rejects(queryReport(() => answer), /without a list of results/, JSON.stringify(answer));
+  }
+
+  const laterPage = (_, body) => (body.pagination.offset === 0 ? { result: { rows: [{ metadata: { id: 1 } }] }, pagination: { totalCount: 2 } } : nothing());
+  await assert.rejects(queryReport(laterPage), /without a list of results/, 'the first page promised more');
+});
+
+test('ads client: only reports may leave the list out', async () => {
+  const { client } = setup(() => nothing());
+  await client.useAccount();
+  for (const path of ['/campaigns/query', '/negative-keywords/query']) {
+    await assert.rejects(client.queryEntities(path, []), /without a list of results/, path);
+  }
+  for (const name of ['searchterm-low-volume', 'impression-share']) {
+    await assert.rejects(client.queryRows(`/insights/apps/${name}/query`, {}), /without a list of results/, name);
+  }
+});
+
+test('ads client: an error in an HTTP 200 answer stops the run, even with rows', async () => {
+  const error = { code: 'PARTIAL', message: 'bad token-1', details: [{ message: 'invented detail' }] };
+  for (const answer of [
+    { ...nothing(), error },
+    { result: { rows: [{ metadata: { id: 1 } }] }, pagination: { totalCount: 1 }, error },
+  ]) {
+    await assert.rejects(queryReport(() => answer), (thrown) => {
+      assert.match(thrown.message, /HTTP 200 .*carries an error.*PARTIAL - bad \[hidden\] - invented detail/);
+      assert.doesNotMatch(thrown.message, /token-1/);
+      return true;
+    });
+  }
+  const { client } = setup(() => ({ result: [{ id: 1 }], pagination: { totalCount: 1 }, error }));
+  await client.useAccount();
+  await assert.rejects(client.queryEntities('/campaigns/query', []), /PARTIAL/);
+  assert.deepEqual(await queryReport(() => ({ ...nothing(), error: null })), { rows: [], grandTotal: null });
+});
+
+test('ads client: an unreadable answer is described by its shape, never by its values', async () => {
+  const answer = {
+    result: { summary: [{ name: 'Invented name', id: 987654, amount: null }, {}], 987654: true, 'Invented key': [], inventedName: 'x' },
+    pagination: { totalCount: 2 },
+  };
+  const body = {
+    timeRange: { start: '2030-02-08', end: '2030-03-07' },
+    filters: [filter('campaignId', 'EQUALS', '987654')],
+    groupBy: ['countryOrRegion'],
+    options: { includeRows: ['GRAND_TOTAL'] },
+  };
+  await assert.rejects(queryReport(() => answer, body), (error) => {
+    assert.match(error.message, /Query: 2030-02-08 to 2030-03-07, grouped by countryOrRegion, with GRAND_TOTAL\./);
+    assert.match(error.message, /\{\?: boolean, summary: array\(2\) of \{name: string, id: number, amount: null\}, \?: array\(0\), \?: string\}/);
+    assert.match(error.message, /Total count: 2\.$/);
+    assert.doesNotMatch(error.message, /invented|987654|token-1/i);
+    return true;
+  });
+});
+
+test('ads client: the shape of a huge answer stays short', async () => {
+  const wide = Object.fromEntries(Array.from({ length: 500 }, (_, i) => [`key${i}`, { a: 1, b: 2 }]));
+  await assert.rejects(queryReport(() => ({ result: wide, pagination: { totalCount: 9 } })), (error) => {
+    assert.match(error.message, /\d+ more/);
+    assert.match(error.message, /Total count: 9\.$/);
+    assert.ok(error.message.length < 600, error.message);
+    return true;
+  });
+});
+
 test('ads client: 429 waits Retry-After, then RateLimit-Reset, then a growing default', async () => {
   const limited = (headers) => new Response('{}', { status: 429, headers });
   const answers = [limited({ 'Retry-After': '7', 'RateLimit-Reset': '30' }), limited({ 'RateLimit-Reset': '9' }), limited({}), empty];
